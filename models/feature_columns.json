@@ -1,0 +1,19 @@
+[
+  "airTemperature",
+  "dewTemperature",
+  "precipDepth1HR",
+  "hour",
+  "day_of_week",
+  "is_weekend",
+  "month",
+  "day_of_year",
+  "hour_sin",
+  "hour_cos",
+  "doy_sin",
+  "doy_cos",
+  "lag_1h",
+  "lag_24h",
+  "lag_168h",
+  "rolling_mean_24h",
+  "rolling_mean_168h"
+]

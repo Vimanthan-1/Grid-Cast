@@ -1,0 +1,53 @@
+{
+  "features": [
+    "hour",
+    "hour_sin",
+    "hour_cos",
+    "dayofweek",
+    "is_weekend",
+    "month",
+    "airTemperature",
+    "dewTemperature",
+    "sqm",
+    "numberoffloors",
+    "primaryspaceusage",
+    "site_id"
+  ],
+  "categories": {
+    "primaryspaceusage": [
+      "Education",
+      "Entertainment/public assembly",
+      "Food sales and service",
+      "Healthcare",
+      "Lodging/residential",
+      "Manufacturing/industrial",
+      "Office",
+      "Other",
+      "Parking",
+      "Public services",
+      "Religious worship",
+      "Retail",
+      "Services",
+      "Technology/science",
+      "Utility",
+      "Warehouse/storage"
+    ],
+    "site_id": [
+      "Bear",
+      "Bobcat",
+      "Bull",
+      "Cockatoo",
+      "Eagle",
+      "Fox",
+      "Gator",
+      "Hog",
+      "Lamb",
+      "Mouse",
+      "Panther",
+      "Rat",
+      "Wolf"
+    ]
+  },
+  "avg_unseen_wmape": 76.96,
+  "avg_unseen_mae": 84.84
+}
