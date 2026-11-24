@@ -9,7 +9,7 @@ visualizations and a clean time series ready for Day 2 feature engineering.
 
 Usage:
     python src/day1_prepare.py
-    python src/day1_prepare.py --building Hog_office_Darlene
+    python src/day1_prepare.py --building Hog_office_Bryan
 """
 
 import argparse

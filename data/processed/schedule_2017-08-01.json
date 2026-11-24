@@ -1,0 +1,32 @@
+{
+  "date": "2017-08-01",
+  "shiftable_total_kwh": 200,
+  "optimized_hours": [
+    10,
+    11,
+    12,
+    13
+  ],
+  "optimized_kwh_per_hour": {
+    "10": 50,
+    "11": 50,
+    "12": 50,
+    "13": 50
+  },
+  "baseline_hours": [
+    18,
+    19,
+    20,
+    21
+  ],
+  "baseline_kwh_per_hour": {
+    "18": 50,
+    "19": 50,
+    "20": 50,
+    "21": 50
+  },
+  "optimized_cost_inr": 1400.0,
+  "baseline_cost_inr": 1800.0,
+  "savings_inr": 400.0,
+  "savings_pct": 22.2
+}
