@@ -18,8 +18,10 @@ def solve_schedule(
     assets: Optional[List[Dict[str, Any]]] = None,
     window_start: int = 8,
     window_end: int = 21,
-    peak_cap: float = 950.0,
+    peak_cap_kw: float = 950.0,
     total_kwh: Optional[float] = None,
+    max_rate_kw: Optional[float] = None,
+    peak_cap: Optional[float] = None,
     max_rate: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
@@ -31,17 +33,22 @@ def solve_schedule(
     Parameters:
         forecast_kwh (List[float]): 24 hourly building load forecast values.
         tariff (pd.DataFrame): 24-row DataFrame with columns ['hour', 'rate_per_kwh', 'period'].
-        assets (List[Dict[str, Any]]): List of shiftable assets with 'name', 'total_kwh', and 'max_rate'.
+        assets (List[Dict[str, Any]]): List of shiftable assets with 'name', 'total_kwh', and 'max_rate_kw'.
         window_start (int): Earliest permissible hour of operation (e.g. 8 for 08:00).
         window_end (int): Latest permissible hour of operation (e.g. 21 for 21:00).
-        peak_cap (float): Maximum allowable combined hourly load (forecast + all assets) in kWh.
+        peak_cap_kw (float): Maximum allowable combined hourly load (forecast + all assets) in kW.
         total_kwh (Optional[float]): Legacy single-asset total energy fallback.
-        max_rate (Optional[float]): Legacy single-asset max rate fallback.
+        max_rate_kw (Optional[float]): Legacy single-asset max rate fallback (kW).
 
     Returns:
         Dict[str, Any]: Multi-asset optimization result containing asset breakdown,
                         total costs, savings, and peak combined load.
     """
+    if peak_cap is not None:
+        peak_cap_kw = peak_cap
+    if max_rate is not None and max_rate_kw is None:
+        max_rate_kw = max_rate
+
     if len(forecast_kwh) != 24:
         return {
             "status": "INFEASIBLE",
@@ -52,8 +59,8 @@ def solve_schedule(
     # Normalize assets list (support backward-compatibility with single asset kwargs)
     if not assets:
         tk = total_kwh if total_kwh is not None else 200.0
-        mr = max_rate if max_rate is not None else 50.0
-        assets = [{"name": "Chiller Pre-cooling", "total_kwh": tk, "max_rate": mr}]
+        mr = max_rate_kw if max_rate_kw is not None else 50.0
+        assets = [{"name": "Chiller Pre-cooling", "total_kwh": tk, "max_rate_kw": mr, "max_rate": mr}]
 
     rates = tariff.sort_values("hour")["rate_per_kwh"].values
     rates_dict = tariff.sort_values("hour").set_index("hour")["rate_per_kwh"].to_dict()
@@ -62,12 +69,12 @@ def solve_schedule(
     # Validate asset definitions and pre-solve feasibility
     for a in assets:
         t_kwh = float(a.get("total_kwh", 0.0))
-        m_rate = float(a.get("max_rate", 0.0))
+        m_rate = float(a.get("max_rate_kw") if a.get("max_rate_kw") is not None else a.get("max_rate", 0.0))
         if m_rate <= 0 or t_kwh <= 0:
             return {
                 "status": "INFEASIBLE",
                 "error": "no valid schedule",
-                "reason": f"Asset '{a.get('name', 'Unknown')}' has invalid total_kwh ({t_kwh}) or max_rate ({m_rate})"
+                "reason": f"Asset '{a.get('name', 'Unknown')}' has invalid total_kwh ({t_kwh}) or max_rate_kw ({m_rate})"
             }
         dur = int(round(t_kwh / m_rate))
         if dur > window_length:
@@ -89,7 +96,7 @@ def solve_schedule(
     num_assets = len(assets)
     # Decision variables per asset:
     # x[i][h]: binary flag whether asset i is active in hour h
-    # kwh[i][h]: continuous energy delivered by asset i in hour h [0, max_rate]
+    # kwh[i][h]: continuous energy delivered by asset i in hour h [0, max_rate_kw]
     # start[i][h]: binary flag indicating contiguous block start for asset i in hour h
     x = {}
     kwh = {}
@@ -98,7 +105,7 @@ def solve_schedule(
     durations = []
     for i, a in enumerate(assets):
         t_kwh = float(a["total_kwh"])
-        m_rate = float(a["max_rate"])
+        m_rate = float(a.get("max_rate_kw") if a.get("max_rate_kw") is not None else a.get("max_rate", 50.0))
         dur = int(round(t_kwh / m_rate))
         durations.append(dur)
 
@@ -126,10 +133,10 @@ def solve_schedule(
             solver.Add(start[i][h] >= x[i][h] - x[i][h - 1])
         solver.Add(solver.Sum([start[i][h] for h in range(24)]) == 1)
 
-    # Crucial Joint Constraint: Combined load cannot exceed peak_cap at any hour h
+    # Crucial Joint Constraint: Combined load cannot exceed peak_cap_kw at any hour h
     for h in range(24):
         solver.Add(
-            forecast_kwh[h] + solver.Sum([kwh[i][h] for i in range(num_assets)]) <= peak_cap
+            forecast_kwh[h] + solver.Sum([kwh[i][h] for i in range(num_assets)]) <= peak_cap_kw
         )
 
     # Objective: Minimize total energy cost of all assets combined
@@ -146,7 +153,7 @@ def solve_schedule(
         return {
             "status": "INFEASIBLE",
             "error": "no valid schedule",
-            "reason": f"Operating constraints (window, power limits, peak cap {peak_cap:.1f} kWh) cannot be simultaneously satisfied across all assets"
+            "reason": f"Operating constraints (window, power limits, peak cap {peak_cap_kw:.1f} kW) cannot be simultaneously satisfied across all assets"
         }
 
     # Extract optimal schedule and compute baseline for each asset
@@ -157,7 +164,7 @@ def solve_schedule(
     for i, a in enumerate(assets):
         dur = durations[i]
         t_kwh = float(a["total_kwh"])
-        m_rate = float(a["max_rate"])
+        m_rate = float(a.get("max_rate_kw") if a.get("max_rate_kw") is not None else a.get("max_rate", 50.0))
         name = str(a.get("name", f"Asset {i+1}"))
 
         opt_hours = [h for h in range(24) if x[i][h].solution_value() > 0.5]
@@ -188,6 +195,7 @@ def solve_schedule(
             "name": name,
             "optimized_hours": opt_hours,
             "optimized_cost_inr": float(round(opt_cost, 2)),
+            "max_rate_kw": float(round(m_rate, 2)),
             "optimized_kwh_per_hour": opt_kwh_dict,
             "baseline_hours": baseline_hours,
             "baseline_cost_inr": float(round(baseline_cost, 2)),
@@ -198,7 +206,7 @@ def solve_schedule(
     total_savings_inr = total_baseline_cost - total_opt_cost
     total_savings_pct = (total_savings_inr / total_baseline_cost) * 100.0 if total_baseline_cost > 0 else 0.0
 
-    # Peak combined load across the entire 24-hour horizon
+    # Peak combined load across the entire 24-hour horizon in kW
     peak_combined = max(
         forecast_kwh[h] + sum(kwh[i][h].solution_value() for i in range(num_assets))
         for h in range(24)
@@ -214,6 +222,7 @@ def solve_schedule(
         "assets": asset_results,
         "baseline_cost_inr": float(round(total_baseline_cost, 2)),
         "optimized_cost_inr": float(round(total_opt_cost, 2)),
+        "peak_combined_load_kw": float(round(peak_combined, 2)),
         "peak_combined_load": float(round(peak_combined, 2)),
         # Backwards compatibility fields
         "savings_inr": float(round(total_savings_inr, 2)),

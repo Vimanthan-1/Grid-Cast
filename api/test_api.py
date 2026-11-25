@@ -70,12 +70,12 @@ def test_optimize_default(client: TestClient) -> None:
     payload = {
         "date": "2017-08-01",
         "assets": [
-            {"name": "Chiller Pre-cooling", "total_kwh": 200.0, "max_rate": 50.0},
-            {"name": "EV Fleet Charging", "total_kwh": 100.0, "max_rate": 25.0},
+            {"name": "Chiller Pre-cooling", "total_kwh": 200.0, "max_rate_kw": 50.0},
+            {"name": "EV Fleet Charging", "total_kwh": 100.0, "max_rate_kw": 25.0},
         ],
         "window_start_hour": 8,
         "window_end_hour": 21,
-        "peak_cap_kwh": 950.0,
+        "peak_cap_kw": 950.0,
     }
     response = client.post("/api/optimize", json=payload)
     assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
@@ -86,8 +86,9 @@ def test_optimize_default(client: TestClient) -> None:
     assert data["total_savings_inr"] == 600.0
     assert data["baseline_cost_inr"] == 2700.0
     assert data["optimized_cost_inr"] == 2100.0
+    assert data["peak_combined_load_kw"] <= 950.0
     assert data["peak_combined_load"] <= 950.0
-    print(f"[PASS] Test 4: POST /api/optimize multi-asset returned OPTIMAL, total_savings_inr={data['total_savings_inr']}, peak={data['peak_combined_load']}")
+    print(f"[PASS] Test 4: POST /api/optimize multi-asset returned OPTIMAL, total_savings_inr={data['total_savings_inr']}, peak={data['peak_combined_load_kw']} kW")
 
 
 def test_forecast_out_of_range(client: TestClient) -> None:

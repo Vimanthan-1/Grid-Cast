@@ -3,7 +3,7 @@ Pydantic schemas and data validation models for GridCast FastAPI service.
 """
 
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class HealthResponse(BaseModel):
@@ -48,7 +48,18 @@ class ShiftableAsset(BaseModel):
     """Configuration for an individual shiftable energy asset."""
     name: str = Field(..., description="Asset identifier, e.g. 'Chiller Pre-cooling' or 'EV Fleet Charging'")
     total_kwh: float = Field(..., description="Total energy requirement in kWh")
-    max_rate: float = Field(..., description="Maximum power rate in kW or kWh/h")
+    max_rate_kw: float = Field(default=None, description="Maximum power rate in kW")
+    max_rate: Optional[float] = Field(default=None, description="Legacy alias for max_rate_kw")
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_rates(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "max_rate_kw" in data and data["max_rate_kw"] is not None:
+                data.setdefault("max_rate", data["max_rate_kw"])
+            elif "max_rate" in data and data["max_rate"] is not None:
+                data.setdefault("max_rate_kw", data["max_rate"])
+        return data
 
 
 class AssetScheduleResult(BaseModel):
@@ -56,6 +67,7 @@ class AssetScheduleResult(BaseModel):
     name: str = Field(..., description="Asset identifier")
     optimized_hours: List[int] = Field(..., description="Active hours selected by optimizer")
     optimized_cost_inr: float = Field(..., description="Optimal operating cost in ₹")
+    max_rate_kw: Optional[float] = Field(default=None, description="Maximum power rate in kW")
     optimized_kwh_per_hour: Optional[Dict[str, float]] = Field(default=None, description="Energy allocated per active hour in kWh")
     baseline_hours: Optional[List[int]] = Field(default=None, description="Active hours in naive peak baseline schedule")
     baseline_cost_inr: Optional[float] = Field(default=None, description="Cost under naive peak baseline schedule in ₹")
@@ -69,9 +81,25 @@ class OptimizeRequest(BaseModel):
     assets: Optional[List[ShiftableAsset]] = Field(default=None, description="List of shiftable assets to co-optimize")
     window_start_hour: int = Field(default=8, description="Earliest permissible operating hour (inclusive, 0-23)")
     window_end_hour: int = Field(default=21, description="Latest permissible operating hour (inclusive, 0-23)")
-    peak_cap_kwh: float = Field(default=950.0, description="Maximum allowable combined building load to avoid demand spikes (kWh)")
+    peak_cap_kw: float = Field(default=950.0, description="Maximum allowable combined building load to avoid demand spikes (kW)")
+    peak_cap_kwh: Optional[float] = Field(default=None, description="Legacy alias for peak_cap_kw")
     shiftable_total_kwh: Optional[float] = Field(default=None, description="Legacy single-asset total energy (kWh)")
-    shiftable_max_kwh_per_hour: Optional[float] = Field(default=None, description="Legacy single-asset max rate (kWh/h)")
+    max_rate_kw: Optional[float] = Field(default=None, description="Legacy single-asset max rate (kW)")
+    shiftable_max_kwh_per_hour: Optional[float] = Field(default=None, description="Legacy alias for max_rate_kw")
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_units(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "peak_cap_kw" in data and data["peak_cap_kw"] is not None:
+                data.setdefault("peak_cap_kwh", data["peak_cap_kw"])
+            elif "peak_cap_kwh" in data and data["peak_cap_kwh"] is not None:
+                data.setdefault("peak_cap_kw", data["peak_cap_kwh"])
+            if "max_rate_kw" in data and data["max_rate_kw"] is not None:
+                data.setdefault("shiftable_max_kwh_per_hour", data["max_rate_kw"])
+            elif "shiftable_max_kwh_per_hour" in data and data["shiftable_max_kwh_per_hour"] is not None:
+                data.setdefault("max_rate_kw", data["shiftable_max_kwh_per_hour"])
+        return data
 
 
 class OptimizeResponse(BaseModel):
@@ -82,13 +110,24 @@ class OptimizeResponse(BaseModel):
     assets: List[AssetScheduleResult] = Field(default_factory=list, description="Schedule and cost breakdown per asset")
     baseline_cost_inr: float = Field(..., description="Total cost under unoptimized baseline schedule across all assets (₹)")
     optimized_cost_inr: float = Field(..., description="Total cost under optimal schedule across all assets (₹)")
-    peak_combined_load: float = Field(..., description="Maximum combined hourly load (forecast + all active assets) in kWh")
+    peak_combined_load_kw: float = Field(default=0.0, description="Maximum combined hourly load (forecast + all active assets) in kW")
+    peak_combined_load: Optional[float] = Field(default=None, description="Legacy alias for peak_combined_load_kw")
     # Backwards compatibility fields for single-asset consumers
     savings_inr: Optional[float] = Field(default=None, description="Alias for total_savings_inr")
     savings_pct: Optional[float] = Field(default=None, description="Alias for total_savings_pct")
     optimized_hours: Optional[List[int]] = Field(default=None, description="Optimized hours for primary asset")
     optimized_kwh_per_hour: Optional[Dict[str, float]] = Field(default=None, description="Energy per hour for primary asset")
     baseline_hours: Optional[List[int]] = Field(default=None, description="Baseline hours for primary asset")
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_peak_load(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "peak_combined_load_kw" in data and data["peak_combined_load_kw"] is not None:
+                data.setdefault("peak_combined_load", data["peak_combined_load_kw"])
+            elif "peak_combined_load" in data and data["peak_combined_load"] is not None:
+                data.setdefault("peak_combined_load_kw", data["peak_combined_load"])
+        return data
 
 
 class PortfolioResponse(BaseModel):
@@ -123,12 +162,28 @@ class PredictUnseenRequest(BaseModel):
     weather_forecast: List[HourlyWeather] = Field(..., description="24 hourly weather predictions")
     date: Optional[str] = Field(default="2024-07-15", description="Target calendar date (YYYY-MM-DD)")
     shiftable_total_kwh: Optional[float] = Field(default=200.0, description="Total shiftable energy in kWh")
-    shiftable_max_kwh_per_hour: Optional[float] = Field(default=50.0, description="Maximum power per hour in kWh/h")
+    max_rate_kw: Optional[float] = Field(default=50.0, description="Maximum power per hour in kW")
+    shiftable_max_kwh_per_hour: Optional[float] = Field(default=None, description="Legacy alias for max_rate_kw")
     window_start_hour: Optional[int] = Field(default=8, description="Earliest hour of shiftable window (0-23)")
     window_end_hour: Optional[int] = Field(default=21, description="Latest hour of shiftable window (0-23)")
-    peak_cap_kwh: Optional[float] = Field(default=0.0, description="Optional peak demand cap (kWh). If <= 0, automatically computed.")
+    peak_cap_kw: Optional[float] = Field(default=0.0, description="Optional peak demand cap (kW). If <= 0, automatically computed.")
+    peak_cap_kwh: Optional[float] = Field(default=None, description="Legacy alias for peak_cap_kw")
     assets: Optional[List[ShiftableAsset]] = Field(default=None, description="Optional list of shiftable assets")
     shiftable_load: Optional[Dict[str, Any]] = Field(default=None, description="Optional nested shiftable load parameters")
+
+    @model_validator(mode="before")
+    @classmethod
+    def sync_unseen_units(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            if "peak_cap_kw" in data and data["peak_cap_kw"] is not None:
+                data.setdefault("peak_cap_kwh", data["peak_cap_kw"])
+            elif "peak_cap_kwh" in data and data["peak_cap_kwh"] is not None:
+                data.setdefault("peak_cap_kw", data["peak_cap_kwh"])
+            if "max_rate_kw" in data and data["max_rate_kw"] is not None:
+                data.setdefault("shiftable_max_kwh_per_hour", data["max_rate_kw"])
+            elif "shiftable_max_kwh_per_hour" in data and data["shiftable_max_kwh_per_hour"] is not None:
+                data.setdefault("max_rate_kw", data["shiftable_max_kwh_per_hour"])
+        return data
 
 
 class PredictUnseenResponse(BaseModel):

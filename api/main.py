@@ -275,12 +275,16 @@ def optimize_schedule(request: OptimizeRequest) -> Any:
     assets_list = None
     if request.assets:
         assets_list = [a.model_dump() for a in request.assets]
-    elif request.shiftable_total_kwh is not None and request.shiftable_max_kwh_per_hour is not None:
+    elif request.shiftable_total_kwh is not None and (request.max_rate_kw is not None or request.shiftable_max_kwh_per_hour is not None):
+        mr = request.max_rate_kw if request.max_rate_kw is not None else request.shiftable_max_kwh_per_hour
         assets_list = [{
             "name": "Chiller Pre-cooling",
             "total_kwh": float(request.shiftable_total_kwh),
-            "max_rate": float(request.shiftable_max_kwh_per_hour),
+            "max_rate_kw": float(mr),
+            "max_rate": float(mr),
         }]
+
+    peak_cap = request.peak_cap_kw if request.peak_cap_kw is not None else (request.peak_cap_kwh if request.peak_cap_kwh is not None else 950.0)
 
     result = solve_schedule(
         forecast_kwh=forecast_data["predicted_kwh"],
@@ -288,7 +292,7 @@ def optimize_schedule(request: OptimizeRequest) -> Any:
         assets=assets_list,
         window_start=request.window_start_hour,
         window_end=request.window_end_hour,
-        peak_cap=request.peak_cap_kwh,
+        peak_cap_kw=peak_cap,
     )
 
     if result.get("status") == "INFEASIBLE":
@@ -445,22 +449,24 @@ def predict_unseen_building(request: PredictUnseenRequest) -> Any:
 
     # Unpack shiftable load parameters (supporting both top-level and nested shiftable_load)
     total_kwh = float(request.shiftable_total_kwh or 200.0)
-    max_rate = float(request.shiftable_max_kwh_per_hour or 50.0)
+    max_rate = float(request.max_rate_kw or request.shiftable_max_kwh_per_hour or 50.0)
     w_start = int(request.window_start_hour if request.window_start_hour is not None else 8)
     w_end = int(request.window_end_hour if request.window_end_hour is not None else 21)
 
     if request.shiftable_load and isinstance(request.shiftable_load, dict):
         if "shiftable_total_kwh" in request.shiftable_load and request.shiftable_load["shiftable_total_kwh"] is not None:
             total_kwh = float(request.shiftable_load["shiftable_total_kwh"])
-        if "shiftable_max_kwh_per_hour" in request.shiftable_load and request.shiftable_load["shiftable_max_kwh_per_hour"] is not None:
+        if "max_rate_kw" in request.shiftable_load and request.shiftable_load["max_rate_kw"] is not None:
+            max_rate = float(request.shiftable_load["max_rate_kw"])
+        elif "shiftable_max_kwh_per_hour" in request.shiftable_load and request.shiftable_load["shiftable_max_kwh_per_hour"] is not None:
             max_rate = float(request.shiftable_load["shiftable_max_kwh_per_hour"])
         if "window_start_hour" in request.shiftable_load and request.shiftable_load["window_start_hour"] is not None:
             w_start = int(request.shiftable_load["window_start_hour"])
         if "window_end_hour" in request.shiftable_load and request.shiftable_load["window_end_hour"] is not None:
             w_end = int(request.shiftable_load["window_end_hour"])
 
-    # Peak capacity cap calculation
-    peak_cap = float(request.peak_cap_kwh or 0.0)
+    # Peak capacity cap calculation in kW
+    peak_cap = float(request.peak_cap_kw or request.peak_cap_kwh or 0.0)
     if peak_cap <= 0:
         peak_cap = max(float(round(max_kwh + max_rate * 2.5, 2)), 1200.0)
 
@@ -475,6 +481,7 @@ def predict_unseen_building(request: PredictUnseenRequest) -> Any:
         assets_unseen = [{
             "name": "Chiller Pre-cooling",
             "total_kwh": total_kwh,
+            "max_rate_kw": max_rate,
             "max_rate": max_rate,
         }]
 
@@ -484,7 +491,7 @@ def predict_unseen_building(request: PredictUnseenRequest) -> Any:
         assets=assets_unseen,
         window_start=w_start,
         window_end=w_end,
-        peak_cap=peak_cap,
+        peak_cap_kw=peak_cap,
     )
 
     if opt_result.get("status") == "INFEASIBLE":
