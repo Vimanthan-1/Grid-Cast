@@ -1,0 +1,70 @@
+// Triple-tier fallback client:
+// 1. Direct IPv4 (127.0.0.1:8000) - avoids Windows localhost IPv6 [::1] connection refused
+// 2. Localhost (localhost:8000) - standard fallback
+// 3. Relative path (proxied by Vite) - eliminates cross-origin restrictions entirely
+const CANDIDATE_BASES = ["http://127.0.0.1:8000", "http://localhost:8000", ""];
+
+async function request(path, options = {}) {
+  let lastError = null;
+  for (const base of CANDIDATE_BASES) {
+    try {
+      const res = await fetch(`${base}${path}`, options);
+      if (res.ok) {
+        return await res.json();
+      }
+      let errMessage = `${path} failed (${res.status})`;
+      try {
+        const body = await res.json();
+        if (body.reason) {
+          errMessage = `${body.error ? body.error + ': ' : ''}${body.reason}`;
+        } else if (body.detail) {
+          errMessage = Array.isArray(body.detail)
+            ? body.detail.map((d) => d.msg || JSON.stringify(d)).join(", ")
+            : typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+        } else if (body.error) {
+          errMessage = body.error;
+        }
+      } catch {}
+      lastError = new Error(errMessage);
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError || new Error(`Failed to fetch ${path}`);
+}
+
+export async function fetchHealth() {
+  return request("/health");
+}
+
+export async function fetchTariff() {
+  return request("/api/tariff");
+}
+
+export async function fetchForecast(date) {
+  return request(`/api/forecast/${date}`);
+}
+
+export async function fetchOptimize(body) {
+  return request("/api/optimize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export async function fetchPortfolio() {
+  return request("/api/portfolio");
+}
+
+export async function fetchMetadataOptions() {
+  return request("/api/metadata-options");
+}
+
+export async function fetchPredictUnseen(body) {
+  return request("/api/predict-unseen", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}

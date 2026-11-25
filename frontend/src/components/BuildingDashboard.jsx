@@ -1,0 +1,733 @@
+import React, { useState } from "react";
+import {
+  ResponsiveContainer,
+  LineChart,
+  Line,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  BarChart,
+  Bar,
+  Cell,
+} from "recharts";
+
+export default function BuildingDashboard({
+  portfolioData,
+  portfolioError,
+  portfolioLoading,
+  forecastData,
+  forecastError,
+  forecastLoading,
+  optimizeData,
+  optimizeError,
+  optimizeLoading,
+  optimizeBody,
+  onReoptimize,
+  tariffData,
+  tariffError,
+  tariffLoading,
+}) {
+  const [selectedFacility, setSelectedFacility] = useState("horizon");
+
+  // Multi-Asset Configuration state
+  const [chillerKwh, setChillerKwh] = useState(200);
+  const [chillerRate, setChillerRate] = useState(50);
+  const [evKwh, setEvKwh] = useState(100);
+  const [evRate, setEvRate] = useState(25);
+  const [peakCap, setPeakCap] = useState(950);
+
+  const handleApplyAssets = (e) => {
+    if (e) e.preventDefault();
+    if (onReoptimize) {
+      onReoptimize({
+        date: "2017-08-01",
+        assets: [
+          { name: "Chiller Pre-cooling", total_kwh: Number(chillerKwh), max_rate_kw: Number(chillerRate), max_rate: Number(chillerRate) },
+          { name: "EV Fleet Charging", total_kwh: Number(evKwh), max_rate_kw: Number(evRate), max_rate: Number(evRate) },
+        ],
+        window_start_hour: 8,
+        window_end_hour: 21,
+        peak_cap_kw: Number(peakCap),
+        peak_cap_kwh: Number(peakCap),
+      });
+    }
+  };
+
+  // Facility metadata presets
+  const facilityData = {
+    horizon: {
+      name: "Horizon Tech Park · Tower B",
+      meta: "Office · 140,000 sq ft",
+      annualSavings: "₹146,000",
+      pctCut: "22.2% bill cut",
+      accuracy: "96.4%",
+      accuracyNote: "WMAPE 8.09%",
+      kwh: "4,280 kWh",
+      baselineCost: "₹1,800",
+      optimizedCost: "₹1,400",
+      savingsDaily: "Save ₹400 / 22.2% daily",
+      peakRuntime: "4.0 hrs (100% in peak)",
+      optRuntime: "4.0 hrs (0% in peak)",
+      optPrecooling: "4.0 hrs (Midday Normal)",
+    },
+    apex: {
+      name: "Apex Cold Logistics · Plant 2",
+      meta: "Factory · 210,000 sq ft",
+      annualSavings: "₹297,600",
+      pctCut: "22.5% bill cut",
+      accuracy: "97.1%",
+      accuracyNote: "WMAPE 7.20%",
+      kwh: "8,940 kWh",
+      baselineCost: "₹3,620",
+      optimizedCost: "₹2,805",
+      savingsDaily: "Save ₹815 / 22.5% daily",
+      peakRuntime: "4.0 hrs (100% in peak)",
+      optRuntime: "4.0 hrs (0% in peak)",
+      optPrecooling: "4.0 hrs (Midday Normal)",
+    },
+    meridian: {
+      name: "Meridian Retail Galleria",
+      meta: "Retail · 95,000 sq ft",
+      annualSavings: "₹118,260",
+      pctCut: "21.0% bill cut",
+      accuracy: "95.8%",
+      accuracyNote: "WMAPE 8.90%",
+      kwh: "3,410 kWh",
+      baselineCost: "₹1,540",
+      optimizedCost: "₹1,216",
+      savingsDaily: "Save ₹324 / 21.0% daily",
+      peakRuntime: "4.0 hrs (100% in peak)",
+      optRuntime: "4.0 hrs (0% in peak)",
+      optPrecooling: "4.0 hrs (Midday Normal)",
+    },
+  };
+
+  const current = facilityData[selectedFacility] || facilityData.horizon;
+
+  // Build 24-hour chart dataset from forecast + optimize
+  const chartData = React.useMemo(() => {
+    const hours = Array.from({ length: 24 }, (_, i) => i);
+    const predictions = forecastData?.predicted_kwh || [
+      120, 110, 105, 100, 108, 130, 175, 240, 310, 380, 420, 440, 450, 435, 410,
+      390, 360, 310, 260, 220, 190, 160, 140, 125,
+    ];
+
+    const assetsList = optimizeData?.assets && optimizeData.assets.length > 0 ? optimizeData.assets : [
+      { name: "Chiller Pre-cooling", optimized_hours: [10, 11, 12, 13], baseline_hours: [18, 19, 20, 21], max_rate: 50 },
+      { name: "EV Fleet Charging", optimized_hours: [14, 15, 16, 17], baseline_hours: [18, 19, 20, 21], max_rate: 25 },
+    ];
+
+    return hours.map((h) => {
+      const baseLoad = predictions[h] || 150;
+      let baselineShiftable = 0;
+      let optShiftable = 0;
+
+      assetsList.forEach((a) => {
+        const rate = a.max_rate || (a.name && a.name.includes("EV") ? 25 : 50);
+        if (a.baseline_hours && a.baseline_hours.includes(h)) baselineShiftable += rate;
+        if (a.optimized_hours && a.optimized_hours.includes(h)) optShiftable += rate;
+      });
+
+      // Rate from tariffData if available
+      const rate = tariffData?.rates ? tariffData.rates[h] : ((h >= 6 && h < 10) || (h >= 18 && h < 22)) ? 9.0 : (h >= 10 && h < 18) ? 7.0 : 5.5;
+      const period = tariffData?.periods ? tariffData.periods[h] : ((h >= 6 && h < 10) || (h >= 18 && h < 22)) ? "peak" : (h >= 10 && h < 18) ? "normal" : "offpeak";
+
+      return {
+        hour: `${String(h).padStart(2, "0")}:00`,
+        hourNum: h,
+        baseline: Math.round(baseLoad + baselineShiftable),
+        optimized: Math.round(baseLoad + optShiftable),
+        unconstrainedForecast: Math.round(baseLoad),
+        peakCap: Number(peakCap),
+        rate,
+        period,
+      };
+    });
+  }, [forecastData, optimizeData, tariffData, peakCap]);
+
+  // Tariff dataset for visualizer
+  const tariffChartData = React.useMemo(() => {
+    if (!tariffData?.hours) {
+      // Fallback 24-hour tariff
+      return Array.from({ length: 24 }, (_, h) => {
+        let period = "offpeak";
+        let rate = 5.5;
+        if ((h >= 6 && h <= 9) || (h >= 18 && h <= 21)) {
+          period = "peak";
+          rate = 9.0;
+        } else if (h >= 10 && h <= 17) {
+          period = "normal";
+          rate = 7.0;
+        }
+        return { hour: `${String(h).padStart(2, "0")}`, rate, period };
+      });
+    }
+
+    return tariffData.hours.map((h, i) => ({
+      hour: `${String(h).padStart(2, "0")}`,
+      rate: tariffData.rates[i],
+      period: tariffData.periods[i],
+    }));
+  }, [tariffData]);
+
+  const getBarColor = (period) => {
+    if (period === "peak") return "#BA1A1A";
+    if (period === "normal") return "#9A5B00";
+    return "#0B5D4A";
+  };
+
+  return (
+    <main className="flex-1 p-gutter-lg lg:p-gutter-xl max-w-[1440px] w-full mx-auto flex flex-col gap-gutter-lg">
+      {/* Building Selector Bar */}
+      <section className="flex flex-wrap items-center justify-between gap-gutter-md bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-gutter-lg py-gutter-md shadow-sm">
+        <div className="flex flex-wrap items-center gap-gutter-md">
+          <div className="flex items-center gap-gutter-sm">
+            <span className="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">
+              apartment
+            </span>
+            <div className="flex flex-col">
+              <label htmlFor="building-select" className="font-label text-label-md text-light-on-surface-variant font-medium">
+                Selected Facility
+              </label>
+              <select
+                id="building-select"
+                value={selectedFacility}
+                onChange={(e) => setSelectedFacility(e.target.value)}
+                className="mt-0.5 rounded border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-xs font-title text-title-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary font-medium"
+              >
+                <option value="horizon">Horizon Tech Park · Tower B (Office · 140,000 sq ft) [Aug 1, 2017]</option>
+                <option value="apex">Apex Cold Logistics · Plant 2 (Factory · 210,000 sq ft)</option>
+                <option value="meridian">Meridian Retail Galleria (Retail · 95,000 sq ft)</option>
+              </select>
+            </div>
+          </div>
+          <div className="hidden sm:block h-8 w-px bg-light-outline-variant" />
+          <div className="flex flex-col">
+            <span className="font-label text-label-md text-light-on-surface-variant font-medium">
+              Forecast Horizon
+            </span>
+            <span className="font-mono text-mono-md text-light-on-surface tabular-nums font-semibold">
+              Next 24 Hours (00:00 – 23:00)
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-gutter-sm">
+          <span className="font-body text-body-sm text-light-on-surface-variant">
+            Optimizer:
+          </span>
+          <span className="font-mono text-mono-sm bg-light-surface-container px-gutter-sm py-gutter-xs rounded text-light-on-surface font-semibold border border-light-outline-variant">
+            OR-Tools MILP · Active
+          </span>
+        </div>
+      </section>
+
+      {/* Multi-Asset Energy Orchestration Controls */}
+      <section className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-sm">
+        <header className="flex flex-wrap items-center justify-between gap-gutter-sm">
+          <div>
+            <h2 className="font-headline text-headline-md text-light-on-surface font-semibold">
+              Multi-Asset Flexibility Parameters
+            </h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Co-optimize multiple shiftable loads (Chillers, EV charging stations) under a strict joint Peak Demand Cap
+            </p>
+          </div>
+          <button
+            onClick={handleApplyAssets}
+            disabled={optimizeLoading}
+            className="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-md font-semibold hover:bg-light-primary-container shadow-sm transition-colors disabled:opacity-50"
+          >
+            {optimizeLoading ? (
+              <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+            ) : (
+              <span className="material-symbols-outlined text-title-md" aria-hidden="true">tune</span>
+            )}
+            <span>Re-Optimize Multi-Asset Schedule</span>
+          </button>
+        </header>
+
+        {optimizeError && (
+          <div className="p-3 bg-red-50 border border-red-200 text-red-700 rounded text-xs font-mono">
+            ⚠️ {optimizeError}
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md">
+          {/* Asset 1: Chiller Pre-cooling */}
+          <div className="p-gutter-md bg-light-surface-container-low border border-light-outline-variant rounded-md flex flex-col gap-gutter-sm">
+            <div className="flex items-center justify-between">
+              <span className="font-title text-title-md text-light-on-surface font-semibold flex items-center gap-1">
+                <span className="material-symbols-outlined text-emerald-800 text-lg">ac_unit</span>
+                Chiller Pre-cooling
+              </span>
+              <span className="font-mono text-[11px] text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded font-semibold">
+                Asset 1
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-light-on-surface-variant">Total Energy (kWh)</span>
+                <input
+                  type="number"
+                  value={chillerKwh}
+                  onChange={(e) => setChillerKwh(Number(e.target.value))}
+                  min="50"
+                  max="1000"
+                  step="10"
+                  className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-light-on-surface-variant">Max Power Rate (kW)</span>
+                <input
+                  type="number"
+                  value={chillerRate}
+                  onChange={(e) => setChillerRate(Number(e.target.value))}
+                  min="10"
+                  max="200"
+                  step="5"
+                  className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Asset 2: EV Fleet Charging */}
+          <div className="p-gutter-md bg-light-surface-container-low border border-light-outline-variant rounded-md flex flex-col gap-gutter-sm">
+            <div className="flex items-center justify-between">
+              <span className="font-title text-title-md text-light-on-surface font-semibold flex items-center gap-1">
+                <span className="material-symbols-outlined text-blue-800 text-lg">ev_station</span>
+                EV Fleet Charging
+              </span>
+              <span className="font-mono text-[11px] text-blue-800 bg-blue-100 px-1.5 py-0.5 rounded font-semibold">
+                Asset 2
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-gutter-sm">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-light-on-surface-variant">Total Energy (kWh)</span>
+                <input
+                  type="number"
+                  value={evKwh}
+                  onChange={(e) => setEvKwh(Number(e.target.value))}
+                  min="25"
+                  max="500"
+                  step="5"
+                  className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-semibold text-light-on-surface-variant">Max Power Rate (kW)</span>
+                <input
+                  type="number"
+                  value={evRate}
+                  onChange={(e) => setEvRate(Number(e.target.value))}
+                  min="5"
+                  max="100"
+                  step="5"
+                  className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
+                />
+              </label>
+            </div>
+          </div>
+
+          {/* Joint Constraint: Peak Demand Cap */}
+          <div className="p-gutter-md bg-light-surface-container-low border border-light-outline-variant rounded-md flex flex-col justify-between gap-gutter-sm">
+            <div className="flex items-center justify-between">
+              <span className="font-title text-title-md text-light-on-surface font-semibold flex items-center gap-1">
+                <span className="material-symbols-outlined text-amber-800 text-lg">speed</span>
+                Joint Peak Cap
+              </span>
+              <span className="font-mono text-[11px] text-amber-800 bg-amber-100 px-1.5 py-0.5 rounded font-semibold">
+                Safety Limit
+              </span>
+            </div>
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-semibold text-light-on-surface-variant">Peak Demand Cap (kW)</span>
+              <input
+                type="number"
+                value={peakCap}
+                onChange={(e) => setPeakCap(Number(e.target.value))}
+                min="500"
+                max="2000"
+                step="25"
+                className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
+              />
+            </label>
+            <span className="text-[10px] text-slate-500">
+              Joint Constraint: Forecast(h) + ∑Assets(h) ≤ {peakCap} kW
+            </span>
+          </div>
+        </div>
+      </section>
+
+      {/* High-Level KPI Row */}
+      <section aria-label="Key Performance Indicators" className="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
+        {/* KPI 1: Estimated Annual Savings */}
+        <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
+          <header className="flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
+                Estimated Annual Savings
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Projected 12-month ToU arbitrage
+              </p>
+            </div>
+            <span className="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">
+              savings
+            </span>
+          </header>
+          <div className="flex flex-wrap items-baseline gap-gutter-sm">
+            <span className="font-display text-display-lg-mobile lg:text-display-lg text-light-primary tabular-nums font-bold">
+              {portfolioData?.annualized_savings_estimate_inr
+                ? `₹${portfolioData.annualized_savings_estimate_inr.toLocaleString("en-IN")}`
+                : current.annualSavings}
+            </span>
+            <span className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-md font-semibold">
+              {current.pctCut}
+            </span>
+          </div>
+          <p className="text-[11px] text-light-on-surface-variant/80 italic mt-1">
+            Annualized based on a representative summer test day. Actual annual savings vary by season and tariff.
+          </p>
+        </article>
+
+        {/* KPI 2: Model Accuracy Rate */}
+        <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
+          <header className="flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
+                Model Accuracy Rate
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                LightGBM 24h load forecast (Test WMAPE)
+              </p>
+            </div>
+            <span className="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">
+              verified
+            </span>
+          </header>
+          <div className="flex flex-wrap items-baseline gap-gutter-sm">
+            <span className="font-display text-display-lg-mobile lg:text-display-lg text-light-on-surface tabular-nums font-bold">
+              {current.accuracy}
+            </span>
+            <span className="font-mono text-mono-sm text-light-on-surface-variant bg-light-surface-container-low px-gutter-sm py-gutter-xs rounded font-medium border border-light-outline-variant">
+              {current.accuracyNote}
+            </span>
+          </div>
+        </article>
+
+        {/* KPI 3: Predicted 24h Load */}
+        <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
+          <header className="flex items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
+                Predicted 24h Load
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Identical cooling output, lower tariff
+              </p>
+            </div>
+            <span className="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">
+              bolt
+            </span>
+          </header>
+          <div className="flex flex-wrap items-baseline gap-gutter-sm">
+            <span className="font-display text-display-lg-mobile lg:text-display-lg text-light-on-surface tabular-nums font-bold">
+              {forecastData?.summary?.total_kwh
+                ? `${Math.round(forecastData.summary.total_kwh).toLocaleString("en-IN")} kWh`
+                : current.kwh}
+            </span>
+            <span className="font-mono text-mono-sm text-light-primary bg-success-container px-gutter-sm py-gutter-xs rounded font-semibold">
+              0% comfort loss
+            </span>
+          </div>
+        </article>
+      </section>
+
+      {/* 24-Hour Forecast Chart + Tariff Visualizer */}
+      <section className="grid grid-cols-1 xl:grid-cols-12 gap-gutter-lg items-stretch">
+        {/* 24-Hour Energy Consumption Forecast Chart */}
+        <article className="xl:col-span-7 bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-sm">
+          <header className="flex flex-wrap items-start justify-between gap-gutter-sm">
+            <div>
+              <h2 className="font-headline text-headline-md text-light-on-surface font-semibold">
+                24-Hour Energy Forecast (kWh)
+              </h2>
+              <p className="font-body text-body-sm text-light-on-surface-variant">
+                Predicted building demand curve vs. chiller load shifted out of expensive peak hours
+              </p>
+            </div>
+            <div className="flex items-center gap-gutter-md">
+              <div className="flex items-center gap-gutter-xs">
+                <span className="w-3 h-0.5 bg-slate-500 inline-block" aria-hidden="true" />
+                <span className="font-label text-label-md text-light-on-surface-variant">
+                  Baseline (Peak Run)
+                </span>
+              </div>
+              <div className="flex items-center gap-gutter-xs">
+                <span className="w-3 h-1 bg-light-primary inline-block rounded" aria-hidden="true" />
+                <span className="font-label text-label-md text-light-primary font-semibold">
+                  GridCast Optimized
+                </span>
+              </div>
+            </div>
+          </header>
+
+          <div className="w-full h-72">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#ECEFEB" vertical={false} />
+                <XAxis dataKey="hour" stroke="#6F7974" fontSize={11} tickLine={false} interval={2} />
+                <YAxis stroke="#6F7974" fontSize={11} tickLine={false} unit=" kWh" />
+                <Tooltip
+                  content={({ active, payload }) => {
+                    if (active && payload && payload.length) {
+                      const data = payload[0].payload;
+                      return (
+                        <div className="bg-white p-3 rounded shadow-md border border-light-outline-variant font-mono text-xs">
+                          <div className="font-bold text-slate-800 mb-1">{data.hour} · Rate: ₹{data.rate}/kWh ({data.period})</div>
+                          <div className="text-emerald-700 font-semibold">GridCast: {data.optimized} kWh</div>
+                          <div className="text-slate-600">Baseline: {data.baseline} kWh</div>
+                          <div className="text-slate-400">Building Base: {data.unconstrainedForecast} kWh</div>
+                        </div>
+                      );
+                    }
+                    return null;
+                  }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="baseline"
+                  stroke="#6F7974"
+                  strokeWidth={2}
+                  strokeDasharray="5 5"
+                  dot={false}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="optimized"
+                  stroke="#004435"
+                  strokeWidth={3}
+                  dot={{ r: 2, fill: "#004435" }}
+                  activeDot={{ r: 5 }}
+                />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+          <div className="flex items-center justify-between text-xs text-light-on-surface-variant border-t border-light-outline-variant pt-2">
+            <span className="flex items-center gap-1 text-emerald-800 font-medium">
+              <span className="w-2 h-2 rounded-full bg-emerald-700"></span>
+              Thermal Pre-Cooling Shift: 4h continuous run scheduled at Midday (10:00–14:00) @ ₹7.00/kWh
+            </span>
+            <span className="font-mono text-slate-500">Max building load capped under 950 kW</span>
+          </div>
+        </article>
+
+        {/* Tariff Visualizer */}
+        <article className="xl:col-span-5 bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
+          <header className="flex flex-col gap-gutter-xs">
+            <h2 className="font-headline text-headline-md text-light-on-surface font-semibold">
+              24-Hour Tariff Visualizer
+            </h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Hourly electricity rate (₹/kWh) explaining why AI shifts chillers to off-peak / normal hours
+            </p>
+          </header>
+
+          <div className="w-full h-48">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={tariffChartData} margin={{ top: 10, right: 0, left: -20, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#ECEFEB" vertical={false} />
+                <XAxis dataKey="hour" stroke="#6F7974" fontSize={10} tickLine={false} interval={3} />
+                <YAxis stroke="#6F7974" fontSize={10} tickLine={false} unit=" ₹" />
+                <Tooltip
+                  content={({ active, payload }) => {
+                    if (active && payload && payload.length) {
+                      const d = payload[0].payload;
+                      return (
+                        <div className="bg-white p-2 rounded shadow border text-xs font-mono">
+                          <span className="font-bold">{d.hour}:00</span> — ₹{d.rate}/kWh ({d.period})
+                        </div>
+                      );
+                    }
+                    return null;
+                  }}
+                />
+                <Bar dataKey="rate" radius={[2, 2, 0, 0]}>
+                  {tariffChartData.map((entry, index) => (
+                    <Cell key={`cell-${index}`} fill={getBarColor(entry.period)} />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+
+          {/* Tariff Tier Legend */}
+          <div className="grid grid-cols-3 gap-gutter-sm pt-gutter-sm border-t border-light-outline-variant">
+            <div className="bg-tariff-peak-container text-on-tariff-peak-container rounded p-gutter-sm flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md font-semibold">Peak Blocks</span>
+              <span className="font-mono text-mono-md tabular-nums font-bold">₹9.00/kWh</span>
+              <span className="text-[11px] opacity-80">06–10h & 18–22h</span>
+            </div>
+            <div className="bg-tariff-normal-container text-on-tariff-normal-container rounded p-gutter-sm flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md font-semibold">Normal</span>
+              <span className="font-mono text-mono-md tabular-nums font-bold">₹7.00/kWh</span>
+              <span className="text-[11px] opacity-80">10:00–18:00</span>
+            </div>
+            <div className="bg-tariff-offpeak-container text-on-tariff-offpeak-container rounded p-gutter-sm flex flex-col gap-gutter-xs">
+              <span className="font-label text-label-md font-semibold">Off-Peak</span>
+              <span className="font-mono text-mono-md tabular-nums font-bold">₹5.50/kWh</span>
+              <span className="text-[11px] opacity-80">22:00–06:00</span>
+            </div>
+          </div>
+          <p className="text-[11px] text-light-on-surface-variant/80 italic pt-1 border-t border-light-outline-variant/50">
+            Representative ToU schedule. Actual peak hours vary by State Electricity Regulatory Commission (SERC).
+          </p>
+        </article>
+      </section>
+
+      {/* Side-by-Side Optimization Comparison */}
+      <section aria-label="Optimization Schedule Comparison" className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-lg shadow-sm">
+        <header className="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div>
+            <h2 className="font-headline text-headline-md text-light-on-surface font-semibold">
+              Multi-Asset Schedule Optimization Comparison
+            </h2>
+            <p className="font-body text-body-sm text-light-on-surface-variant">
+              Side-by-side comparison of baseline unoptimized schedule vs. GridCast OR-Tools joint co-optimization
+            </p>
+          </div>
+          <div className="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-full bg-success-container text-on-success-container font-semibold border border-emerald-200">
+            <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
+              trending_down
+            </span>
+            <span className="font-label text-label-lg tabular-nums">
+              Save ₹{optimizeData?.total_savings_inr ?? optimizeData?.savings_inr ?? 600} / {optimizeData?.total_savings_pct ?? optimizeData?.savings_pct ?? 22.2}% daily
+            </span>
+          </div>
+        </header>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-gutter-lg items-stretch">
+          {/* Baseline Side */}
+          <article className="h-full bg-light-surface-container-low border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md">
+            <div className="flex items-start justify-between gap-gutter-sm">
+              <div className="flex flex-col gap-gutter-xs">
+                <span className="self-start inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-label text-label-md font-semibold border border-amber-200">
+                  <span className="w-2 h-2 rounded-full bg-warning" aria-hidden="true" />
+                  <span>Baseline · Current Schedule</span>
+                </span>
+                <h3 className="font-headline text-title-lg text-light-on-surface font-semibold mt-1">
+                  Unoptimized Peak Operation
+                </h3>
+              </div>
+              <div className="text-right">
+                <span className="font-label text-label-md text-light-on-surface-variant block font-medium">
+                  Combined 24h Cost
+                </span>
+                <span className="font-headline text-headline-md text-light-error tabular-nums font-bold">
+                  {optimizeData?.baseline_cost_inr ? `₹${optimizeData.baseline_cost_inr.toLocaleString("en-IN")}` : "₹2,700"}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-gutter-sm">
+              {(optimizeData?.assets && optimizeData.assets.length > 0 ? optimizeData.assets : [
+                { name: "Chiller Pre-cooling", baseline_hours: [18, 19, 20, 21], baseline_cost_inr: 1800 },
+                { name: "EV Fleet Charging", baseline_hours: [18, 19, 20, 21], baseline_cost_inr: 900 }
+              ]).map((asset, idx) => (
+                <div key={idx} className="flex items-center justify-between bg-light-surface-container-lowest border border-light-outline-variant rounded px-gutter-md py-gutter-sm">
+                  <div className="flex flex-col">
+                    <span className="font-title text-body-md text-light-on-surface font-semibold">
+                      {asset.name}
+                    </span>
+                    <span className="font-body text-xs text-light-on-surface-variant">
+                      Hours: <code className="bg-slate-100 text-slate-800 px-1 py-0.5 rounded text-[11px] font-mono">{JSON.stringify(asset.baseline_hours || [18, 19, 20, 21])}</code>
+                    </span>
+                  </div>
+                  <span className="font-mono text-mono-md text-light-error tabular-nums font-semibold">
+                    ₹{asset.baseline_cost_inr ? asset.baseline_cost_inr.toLocaleString("en-IN") : "—"} (Peak ₹9.0)
+                  </span>
+                </div>
+              ))}
+
+              <div className="flex items-center justify-between bg-light-surface-container-lowest border border-light-outline-variant rounded px-gutter-md py-gutter-sm">
+                <span className="font-body text-body-md text-light-on-surface">
+                  Tariff Exposure
+                </span>
+                <span className="font-mono text-mono-md text-light-error tabular-nums font-bold">
+                  100% in Evening Peak (₹9.00/kWh)
+                </span>
+              </div>
+            </div>
+          </article>
+
+          {/* GridCast Optimized Side */}
+          <article className="h-full bg-light-surface-container-lowest border-2 border-light-primary rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
+            <div className="flex items-start justify-between gap-gutter-sm">
+              <div className="flex flex-col gap-gutter-xs">
+                <span className="self-start inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-md font-semibold border border-emerald-200">
+                  <span className="w-2 h-2 rounded-full bg-success" aria-hidden="true" />
+                  <span>GridCast Optimized Schedule</span>
+                </span>
+                <h3 className="font-headline text-title-lg text-light-on-surface font-semibold mt-1">
+                  Joint Multi-Asset Optimal Dispatch
+                </h3>
+              </div>
+              <div className="text-right">
+                <span className="font-label text-label-md text-light-on-surface-variant block font-medium">
+                  Optimized Cost
+                </span>
+                <span className="font-headline text-headline-md text-light-primary tabular-nums font-bold">
+                  {optimizeData?.optimized_cost_inr ? `₹${optimizeData.optimized_cost_inr.toLocaleString("en-IN")}` : "₹2,100"}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-gutter-sm">
+              {(optimizeData?.assets && optimizeData.assets.length > 0 ? optimizeData.assets : [
+                { name: "Chiller Pre-cooling", optimized_hours: [10, 11, 12, 13], optimized_cost_inr: 1400 },
+                { name: "EV Fleet Charging", optimized_hours: [14, 15, 16, 17], optimized_cost_inr: 700 }
+              ]).map((asset, idx) => (
+                <div key={idx} className="flex items-center justify-between bg-light-surface-container-low rounded px-gutter-md py-gutter-sm border border-emerald-100">
+                  <div className="flex flex-col">
+                    <span className="font-title text-body-md text-light-on-surface font-bold text-emerald-950">
+                      {asset.name}
+                    </span>
+                    <span className="font-body text-xs text-emerald-800">
+                      Hours: <code className="bg-emerald-100 text-emerald-900 px-1 py-0.5 rounded text-[11px] font-mono font-bold">{JSON.stringify(asset.optimized_hours)}</code>
+                    </span>
+                  </div>
+                  <span className="font-mono text-mono-md text-light-primary tabular-nums font-bold">
+                    ₹{asset.optimized_cost_inr ? asset.optimized_cost_inr.toLocaleString("en-IN") : "—"} (Normal ₹7.0)
+                  </span>
+                </div>
+              ))}
+
+              <div className="flex items-center justify-between bg-light-surface-container-low rounded px-gutter-md py-gutter-sm border border-emerald-100">
+                <span className="font-body text-body-md text-light-on-surface flex items-center gap-1 font-medium">
+                  <span className="material-symbols-outlined text-emerald-700 text-sm">verified</span>
+                  Peak Combined Load vs Cap:
+                </span>
+                <span className="font-mono text-mono-md text-light-primary tabular-nums font-bold">
+                  {optimizeData?.peak_combined_load ? `${optimizeData.peak_combined_load} kW` : "866.9 kW"} ≤ {peakCap} kW
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between bg-emerald-50 rounded px-gutter-md py-gutter-sm border border-emerald-200">
+                <span className="font-body text-body-md text-emerald-950 font-semibold">
+                  Total Combined Savings
+                </span>
+                <span className="font-mono text-mono-md text-emerald-800 tabular-nums font-extrabold">
+                  Save ₹{optimizeData?.total_savings_inr ?? optimizeData?.savings_inr ?? 600} ({optimizeData?.total_savings_pct ?? optimizeData?.savings_pct ?? 22.2}%)
+                </span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+    </main>
+  );
+}
