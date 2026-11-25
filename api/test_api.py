@@ -1,0 +1,144 @@
+"""
+Unit and integration tests for GridCast FastAPI service.
+Tests all 5 endpoints using fastapi.testclient.TestClient.
+"""
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from api.main import app
+
+
+@pytest.fixture(scope="module")
+def client():
+    """Module-level TestClient ensuring startup event execution."""
+    with TestClient(app) as c:
+        yield c
+
+
+def test_health(client: TestClient) -> None:
+    """Test 1: /health returns status == 'ok', model_loaded == True, features_count == 17."""
+    response = client.get("/health")
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert data["status"] == "ok"
+    assert data["model_loaded"] is True
+    assert data["features_count"] == 17
+    assert data["tariff_rows"] == 24
+    print("[PASS] Test 1: /health returned status == 'ok' and features_count == 17")
+
+
+def test_tariff(client: TestClient) -> None:
+    """Test 2: /api/tariff returns 24 hours and correct peak hour counts."""
+    response = client.get("/api/tariff")
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert len(data["hours"]) == 24
+    assert len(data["rates"]) == 24
+    assert len(data["periods"]) == 24
+
+    period_summary = data["period_summary"]
+    assert "peak" in period_summary
+    assert "offpeak" in period_summary
+    assert "normal" in period_summary
+
+    peak_hours = period_summary["peak"]["hours"]
+    assert set(peak_hours) == {6, 7, 8, 9, 18, 19, 20, 21}
+    assert period_summary["peak"]["rate"] == 9.0
+    print("[PASS] Test 2: /api/tariff returned 24 hours and correct peak schedule (morning 6-9, evening 18-21)")
+
+
+def test_forecast_valid_date(client: TestClient) -> None:
+    """Test 3: /api/forecast/2017-08-01 returns 24 predictions and max within 20% of 822.61."""
+    response = client.get("/api/forecast/2017-08-01")
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert data["date"] == "2017-08-01"
+    assert len(data["hours"]) == 24
+    assert len(data["predicted_kwh"]) == 24
+
+    pred_max = data["summary"]["max"]
+    actual_peak = 822.61
+    diff_pct = abs(pred_max - actual_peak) / actual_peak
+    assert diff_pct < 0.20, f"Forecast peak {pred_max} differs from {actual_peak} by {diff_pct*100:.1f}% (>=20%)"
+    print(f"[PASS] Test 3: /api/forecast/2017-08-01 returned 24 predictions, peak {pred_max:.2f} within 20% of actual {actual_peak:.2f}")
+
+
+def test_optimize_default(client: TestClient) -> None:
+    """Test 4: POST /api/optimize with multi-asset payload (Chiller + EV) returns OPTIMAL, total_savings > 400, peak <= 950."""
+    payload = {
+        "date": "2017-08-01",
+        "assets": [
+            {"name": "Chiller Pre-cooling", "total_kwh": 200.0, "max_rate": 50.0},
+            {"name": "EV Fleet Charging", "total_kwh": 100.0, "max_rate": 25.0},
+        ],
+        "window_start_hour": 8,
+        "window_end_hour": 21,
+        "peak_cap_kwh": 950.0,
+    }
+    response = client.post("/api/optimize", json=payload)
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert data["status"] == "OPTIMAL"
+    assert len(data["assets"]) == 2
+    assert data["total_savings_inr"] > 400.0, f"Expected total savings > 400, got {data['total_savings_inr']}"
+    assert data["total_savings_inr"] == 600.0
+    assert data["baseline_cost_inr"] == 2700.0
+    assert data["optimized_cost_inr"] == 2100.0
+    assert data["peak_combined_load"] <= 950.0
+    print(f"[PASS] Test 4: POST /api/optimize multi-asset returned OPTIMAL, total_savings_inr={data['total_savings_inr']}, peak={data['peak_combined_load']}")
+
+
+def test_forecast_out_of_range(client: TestClient) -> None:
+    """Test 5: /api/forecast/2020-01-01 returns 404 (date outside range)."""
+    response = client.get("/api/forecast/2020-01-01")
+    assert response.status_code == 404, f"Expected 404, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert data.get("error") == "date not available"
+    assert "available_range" in data
+    print("[PASS] Test 5: /api/forecast/2020-01-01 returned HTTP 404 with range guidance")
+
+
+def test_metadata_options(client: TestClient) -> None:
+    """Test 6: GET /api/metadata-options returns building space usages and sites."""
+    response = client.get("/api/metadata-options")
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert "primaryspaceusage_options" in data
+    assert "site_id_options" in data
+    assert "Office" in data["primaryspaceusage_options"]
+    assert "Hog" in data["site_id_options"]
+    print("[PASS] Test 6: /api/metadata-options returned valid space usages and climate zones")
+
+
+def test_predict_unseen(client: TestClient) -> None:
+    """Test 7: POST /api/predict-unseen performs zero-shot forecast & optimization for novel building."""
+    weather = [
+        {"hour": h, "airTemperature": 22.0 + 8.0 * np.sin(np.pi * (h - 6) / 12), "dewTemperature": 14.0}
+        for h in range(24)
+    ]
+    payload = {
+        "building_metadata": {
+            "primaryspaceusage": "Office",
+            "sqm": 8500.0,
+            "site_id": "Hog",
+            "numberoffloors": 3.0,
+        },
+        "weather_forecast": weather,
+        "date": "2024-07-15",
+        "shiftable_total_kwh": 200.0,
+        "shiftable_max_kwh_per_hour": 50.0,
+        "window_start_hour": 8,
+        "window_end_hour": 21,
+    }
+    response = client.post("/api/predict-unseen", json=payload)
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert len(data["predicted_kwh"]) == 24
+    assert data["summary"]["max"] > 0
+    assert "optimization" in data
+    assert data["optimization"]["status"] == "OPTIMAL"
+    assert data["optimization"]["savings_inr"] > 0
+    print(f"[PASS] Test 7: POST /api/predict-unseen succeeded (Predicted peak: {data['summary']['max']:.1f} kWh, Savings: ₹{data['optimization']['savings_inr']:.2f})")
+
