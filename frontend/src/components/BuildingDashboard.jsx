@@ -37,6 +37,85 @@ export default function BuildingDashboard({
   const [evRate, setEvRate] = useState(25);
   const [peakCap, setPeakCap] = useState(950);
 
+  const handleSetChillerDuration = (hrs) => {
+    const newRate = Math.max(10, Math.round(chillerKwh / hrs));
+    setChillerRate(newRate);
+    if (onReoptimize) {
+      onReoptimize({
+        date: "2017-08-01",
+        assets: [
+          { name: "Chiller Pre-cooling", total_kwh: Number(chillerKwh), max_rate_kw: newRate, max_rate: newRate },
+          { name: "EV Fleet Charging", total_kwh: Number(evKwh), max_rate_kw: Number(evRate), max_rate: Number(evRate) },
+        ],
+        window_start_hour: 8,
+        window_end_hour: 21,
+        peak_cap_kw: Number(peakCap),
+        peak_cap_kwh: Number(peakCap),
+      });
+    }
+  };
+
+  const handleSetEvDuration = (hrs) => {
+    const newRate = Math.max(5, Math.round(evKwh / hrs));
+    setEvRate(newRate);
+    if (onReoptimize) {
+      onReoptimize({
+        date: "2017-08-01",
+        assets: [
+          { name: "Chiller Pre-cooling", total_kwh: Number(chillerKwh), max_rate_kw: Number(chillerRate), max_rate: Number(chillerRate) },
+          { name: "EV Fleet Charging", total_kwh: Number(evKwh), max_rate_kw: newRate, max_rate: newRate },
+        ],
+        window_start_hour: 8,
+        window_end_hour: 21,
+        peak_cap_kw: Number(peakCap),
+        peak_cap_kwh: Number(peakCap),
+      });
+    }
+  };
+
+  const handleFacilityChange = (facilityKey) => {
+    setSelectedFacility(facilityKey);
+    let newChillerKwh = 200;
+    let newChillerRate = 50;
+    let newEvKwh = 100;
+    let newEvRate = 25;
+    let newPeakCap = 950;
+
+    if (facilityKey === "apex") {
+      newChillerKwh = 400;
+      newChillerRate = 80; // 5 hours
+      newEvKwh = 150;
+      newEvRate = 50; // 3 hours
+      newPeakCap = 1400;
+    } else if (facilityKey === "meridian") {
+      newChillerKwh = 150;
+      newChillerRate = 50; // 3 hours
+      newEvKwh = 60;
+      newEvRate = 30; // 2 hours
+      newPeakCap = 800;
+    }
+
+    setChillerKwh(newChillerKwh);
+    setChillerRate(newChillerRate);
+    setEvKwh(newEvKwh);
+    setEvRate(newEvRate);
+    setPeakCap(newPeakCap);
+
+    if (onReoptimize) {
+      onReoptimize({
+        date: "2017-08-01",
+        assets: [
+          { name: "Chiller Pre-cooling", total_kwh: newChillerKwh, max_rate_kw: newChillerRate, max_rate: newChillerRate },
+          { name: "EV Fleet Charging", total_kwh: newEvKwh, max_rate_kw: newEvRate, max_rate: newEvRate },
+        ],
+        window_start_hour: 8,
+        window_end_hour: 21,
+        peak_cap_kw: newPeakCap,
+        peak_cap_kwh: newPeakCap,
+      });
+    }
+  };
+
   const handleApplyAssets = (e) => {
     if (e) e.preventDefault();
     if (onReoptimize) {
@@ -53,6 +132,13 @@ export default function BuildingDashboard({
       });
     }
   };
+
+  const chillerDur = Math.max(1, Math.min(12, Math.round(chillerKwh / chillerRate)));
+  const evDur = Math.max(1, Math.min(12, Math.round(evKwh / evRate)));
+  const fallbackChillerOpt = Array.from({ length: chillerDur }, (_, i) => 10 + i);
+  const fallbackEvOpt = Array.from({ length: evDur }, (_, i) => Math.min(21 - evDur, 10 + chillerDur) + i);
+  const fallbackChillerBase = Array.from({ length: chillerDur }, (_, i) => Math.max(8, 22 - chillerDur) + i);
+  const fallbackEvBase = Array.from({ length: evDur }, (_, i) => Math.max(8, 22 - evDur) + i);
 
   // Facility metadata presets
   const facilityData = {
@@ -114,8 +200,8 @@ export default function BuildingDashboard({
     ];
 
     const assetsList = optimizeData?.assets && optimizeData.assets.length > 0 ? optimizeData.assets : [
-      { name: "Chiller Pre-cooling", optimized_hours: [10, 11, 12, 13], baseline_hours: [18, 19, 20, 21], max_rate: 50 },
-      { name: "EV Fleet Charging", optimized_hours: [14, 15, 16, 17], baseline_hours: [18, 19, 20, 21], max_rate: 25 },
+      { name: "Chiller Pre-cooling", optimized_hours: fallbackChillerOpt, baseline_hours: fallbackChillerBase, max_rate: chillerRate, total_kwh: chillerKwh },
+      { name: "EV Fleet Charging", optimized_hours: fallbackEvOpt, baseline_hours: fallbackEvBase, max_rate: evRate, total_kwh: evKwh },
     ];
 
     return hours.map((h) => {
@@ -124,9 +210,17 @@ export default function BuildingDashboard({
       let optShiftable = 0;
 
       assetsList.forEach((a) => {
-        const rate = a.max_rate || (a.name && a.name.includes("EV") ? 25 : 50);
-        if (a.baseline_hours && a.baseline_hours.includes(h)) baselineShiftable += rate;
-        if (a.optimized_hours && a.optimized_hours.includes(h)) optShiftable += rate;
+        const rate = a.max_rate_kw || a.max_rate || (a.name && a.name.includes("EV") ? evRate : chillerRate);
+        if (a.baseline_hours && a.baseline_hours.includes(h)) {
+          const bRate = a.total_kwh && a.baseline_hours.length > 0 ? a.total_kwh / a.baseline_hours.length : rate;
+          baselineShiftable += bRate;
+        }
+        if (a.optimized_hours && a.optimized_hours.includes(h)) {
+          const oRate = a.optimized_kwh_per_hour && a.optimized_kwh_per_hour[String(h)] !== undefined
+            ? Number(a.optimized_kwh_per_hour[String(h)])
+            : (a.total_kwh && a.optimized_hours.length > 0 ? a.total_kwh / a.optimized_hours.length : rate);
+          optShiftable += oRate;
+        }
       });
 
       // Rate from tariffData if available
@@ -193,7 +287,7 @@ export default function BuildingDashboard({
               <select
                 id="building-select"
                 value={selectedFacility}
-                onChange={(e) => setSelectedFacility(e.target.value)}
+                onChange={(e) => handleFacilityChange(e.target.value)}
                 className="mt-0.5 rounded border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-xs font-title text-title-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary font-medium"
               >
                 <option value="horizon">Horizon Tech Park · Tower B (Office · 140,000 sq ft) [Aug 1, 2017]</option>
@@ -262,7 +356,7 @@ export default function BuildingDashboard({
                 Chiller Pre-cooling
               </span>
               <span className="font-mono text-[11px] text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded font-semibold">
-                Asset 1
+                {Math.round(chillerKwh / chillerRate)}h Block ({chillerRate} kW)
               </span>
             </div>
             <div className="grid grid-cols-2 gap-gutter-sm">
@@ -291,6 +385,23 @@ export default function BuildingDashboard({
                 />
               </label>
             </div>
+            <div className="flex items-center gap-1 pt-1 border-t border-slate-200">
+              <span className="text-[10px] text-slate-500 font-medium">Shift Duration:</span>
+              {[2, 3, 4, 5, 6].map((hrs) => (
+                <button
+                  key={hrs}
+                  type="button"
+                  onClick={() => handleSetChillerDuration(hrs)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
+                    Math.round(chillerKwh / chillerRate) === hrs
+                      ? "bg-emerald-700 text-white shadow-xs"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {hrs}h
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* Asset 2: EV Fleet Charging */}
@@ -301,7 +412,7 @@ export default function BuildingDashboard({
                 EV Fleet Charging
               </span>
               <span className="font-mono text-[11px] text-blue-800 bg-blue-100 px-1.5 py-0.5 rounded font-semibold">
-                Asset 2
+                {Math.round(evKwh / evRate)}h Block ({evRate} kW)
               </span>
             </div>
             <div className="grid grid-cols-2 gap-gutter-sm">
@@ -329,6 +440,23 @@ export default function BuildingDashboard({
                   className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
                 />
               </label>
+            </div>
+            <div className="flex items-center gap-1 pt-1 border-t border-slate-200">
+              <span className="text-[10px] text-slate-500 font-medium">Shift Duration:</span>
+              {[1, 2, 3, 4, 5].map((hrs) => (
+                <button
+                  key={hrs}
+                  type="button"
+                  onClick={() => handleSetEvDuration(hrs)}
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
+                    Math.round(evKwh / evRate) === hrs
+                      ? "bg-blue-700 text-white shadow-xs"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {hrs}h
+                </button>
+              ))}
             </div>
           </div>
 
@@ -381,12 +509,14 @@ export default function BuildingDashboard({
           </header>
           <div className="flex flex-wrap items-baseline gap-gutter-sm">
             <span className="font-display text-display-lg-mobile lg:text-display-lg text-light-primary tabular-nums font-bold">
-              {portfolioData?.annualized_savings_estimate_inr
-                ? `₹${portfolioData.annualized_savings_estimate_inr.toLocaleString("en-IN")}`
-                : current.annualSavings}
+              {optimizeData?.total_savings_inr
+                ? `₹${Math.round(optimizeData.total_savings_inr * 365).toLocaleString("en-IN")}`
+                : (portfolioData?.annualized_savings_estimate_inr
+                    ? `₹${portfolioData.annualized_savings_estimate_inr.toLocaleString("en-IN")}`
+                    : current.annualSavings)}
             </span>
             <span className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-md font-semibold">
-              {current.pctCut}
+              {optimizeData?.total_savings_pct ? `${optimizeData.total_savings_pct}% bill cut` : current.pctCut}
             </span>
           </div>
           <p className="text-[11px] text-light-on-surface-variant/80 italic mt-1">
@@ -520,9 +650,17 @@ export default function BuildingDashboard({
           <div className="flex items-center justify-between text-xs text-light-on-surface-variant border-t border-light-outline-variant pt-2">
             <span className="flex items-center gap-1 text-emerald-800 font-medium">
               <span className="w-2 h-2 rounded-full bg-emerald-700"></span>
-              Thermal Pre-Cooling Shift: 4h continuous run scheduled at Midday (10:00–14:00) @ ₹7.00/kWh
+              {(() => {
+                const cAsset = optimizeData?.assets?.find(a => a.name.includes("Chiller")) || optimizeData?.assets?.[0];
+                const dur = cAsset?.optimized_hours?.length || Math.round(chillerKwh / chillerRate) || 4;
+                const optH = cAsset?.optimized_hours;
+                const hoursStr = optH && optH.length > 0
+                  ? `${String(optH[0]).padStart(2, "0")}:00–${String(optH[optH.length - 1] + 1).padStart(2, "0")}:00`
+                  : "Midday (10:00–14:00)";
+                return `Thermal Pre-Cooling Shift: ${dur}h continuous run scheduled at ${hoursStr} @ ₹7.00/kWh`;
+              })()}
             </span>
-            <span className="font-mono text-slate-500">Max building load capped under 950 kW</span>
+            <span className="font-mono text-slate-500">Max building load capped under {peakCap} kW</span>
           </div>
         </article>
 
@@ -635,8 +773,8 @@ export default function BuildingDashboard({
 
             <div className="flex flex-col gap-gutter-sm">
               {(optimizeData?.assets && optimizeData.assets.length > 0 ? optimizeData.assets : [
-                { name: "Chiller Pre-cooling", baseline_hours: [18, 19, 20, 21], baseline_cost_inr: 1800 },
-                { name: "EV Fleet Charging", baseline_hours: [18, 19, 20, 21], baseline_cost_inr: 900 }
+                { name: "Chiller Pre-cooling", baseline_hours: fallbackChillerBase, baseline_cost_inr: Math.round(chillerKwh * 9.0) },
+                { name: "EV Fleet Charging", baseline_hours: fallbackEvBase, baseline_cost_inr: Math.round(evKwh * 9.0) }
               ]).map((asset, idx) => (
                 <div key={idx} className="flex items-center justify-between bg-light-surface-container-lowest border border-light-outline-variant rounded px-gutter-md py-gutter-sm">
                   <div className="flex flex-col">
@@ -688,8 +826,8 @@ export default function BuildingDashboard({
 
             <div className="flex flex-col gap-gutter-sm">
               {(optimizeData?.assets && optimizeData.assets.length > 0 ? optimizeData.assets : [
-                { name: "Chiller Pre-cooling", optimized_hours: [10, 11, 12, 13], optimized_cost_inr: 1400 },
-                { name: "EV Fleet Charging", optimized_hours: [14, 15, 16, 17], optimized_cost_inr: 700 }
+                { name: "Chiller Pre-cooling", optimized_hours: fallbackChillerOpt, optimized_cost_inr: Math.round(chillerKwh * 7.0) },
+                { name: "EV Fleet Charging", optimized_hours: fallbackEvOpt, optimized_cost_inr: Math.round(evKwh * 7.0) }
               ]).map((asset, idx) => (
                 <div key={idx} className="flex items-center justify-between bg-light-surface-container-low rounded px-gutter-md py-gutter-sm border border-emerald-100">
                   <div className="flex flex-col">

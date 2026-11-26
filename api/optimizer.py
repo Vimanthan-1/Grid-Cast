@@ -7,6 +7,7 @@ contiguity, and joint building peak demand capacity limits.
 """
 
 from typing import Any, Dict, List, Optional
+import math
 import numpy as np
 import pandas as pd
 from ortools.linear_solver import pywraplp
@@ -76,7 +77,7 @@ def solve_schedule(
                 "error": "no valid schedule",
                 "reason": f"Asset '{a.get('name', 'Unknown')}' has invalid total_kwh ({t_kwh}) or max_rate_kw ({m_rate})"
             }
-        dur = int(round(t_kwh / m_rate))
+        dur = max(1, int(math.ceil(round(t_kwh / m_rate, 6))))
         if dur > window_length:
             return {
                 "status": "INFEASIBLE",
@@ -106,7 +107,7 @@ def solve_schedule(
     for i, a in enumerate(assets):
         t_kwh = float(a["total_kwh"])
         m_rate = float(a.get("max_rate_kw") if a.get("max_rate_kw") is not None else a.get("max_rate", 50.0))
-        dur = int(round(t_kwh / m_rate))
+        dur = max(1, int(math.ceil(round(t_kwh / m_rate, 6))))
         durations.append(dur)
 
         x[i] = {h: solver.BoolVar(f"x_{i}_{h}") for h in range(24)}
@@ -196,6 +197,9 @@ def solve_schedule(
             "optimized_hours": opt_hours,
             "optimized_cost_inr": float(round(opt_cost, 2)),
             "max_rate_kw": float(round(m_rate, 2)),
+            "max_rate": float(round(m_rate, 2)),
+            "total_kwh": float(round(t_kwh, 2)),
+            "duration_hours": dur,
             "optimized_kwh_per_hour": opt_kwh_dict,
             "baseline_hours": baseline_hours,
             "baseline_cost_inr": float(round(baseline_cost, 2)),

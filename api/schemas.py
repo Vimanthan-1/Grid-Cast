@@ -68,6 +68,9 @@ class AssetScheduleResult(BaseModel):
     optimized_hours: List[int] = Field(..., description="Active hours selected by optimizer")
     optimized_cost_inr: float = Field(..., description="Optimal operating cost in ₹")
     max_rate_kw: Optional[float] = Field(default=None, description="Maximum power rate in kW")
+    max_rate: Optional[float] = Field(default=None, description="Legacy alias for max_rate_kw")
+    total_kwh: Optional[float] = Field(default=None, description="Total energy requirement in kWh")
+    duration_hours: Optional[int] = Field(default=None, description="Operating block duration in hours")
     optimized_kwh_per_hour: Optional[Dict[str, float]] = Field(default=None, description="Energy allocated per active hour in kWh")
     baseline_hours: Optional[List[int]] = Field(default=None, description="Active hours in naive peak baseline schedule")
     baseline_cost_inr: Optional[float] = Field(default=None, description="Cost under naive peak baseline schedule in ₹")
@@ -154,6 +157,16 @@ class HourlyWeather(BaseModel):
     hour: int = Field(..., ge=0, le=23, description="Hour index from 0 to 23")
     airTemperature: float = Field(..., description="Outdoor air temperature in °C")
     dewTemperature: Optional[float] = Field(default=12.0, description="Outdoor dew point temperature in °C")
+
+
+class WeatherForecastItem(BaseModel):
+    """Hourly weather forecast item returned by live weather service."""
+    timestamp: str = Field(..., description="ISO 8601 hourly timestamp")
+    temperature: float = Field(..., description="Air temperature at 2m in °C")
+    dewpoint: float = Field(..., description="Dew point temperature at 2m in °C")
+    hour: Optional[int] = Field(default=None, description="Hour index (0-23)")
+    airTemperature: Optional[float] = Field(default=None, description="Alias for temperature matching model schema")
+    dewTemperature: Optional[float] = Field(default=None, description="Alias for dewpoint matching model schema")
 
 
 class PredictUnseenRequest(BaseModel):

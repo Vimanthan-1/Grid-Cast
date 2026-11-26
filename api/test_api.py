@@ -143,3 +143,40 @@ def test_predict_unseen(client: TestClient) -> None:
     assert data["optimization"]["savings_inr"] > 0
     print(f"[PASS] Test 7: POST /api/predict-unseen succeeded (Predicted peak: {data['summary']['max']:.1f} kWh, Savings: ₹{data['optimization']['savings_inr']:.2f})")
 
+
+def test_weather_forecast(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test 8: GET /api/weather/forecast returns 24 hours of weather data."""
+    # Mock get_hourly_weather to ensure unit test operates independently of sandbox network
+    mock_weather = [
+        {"timestamp": f"2026-11-26T{h:02d}:00:00", "temperature": 24.0 + h * 0.4, "dewpoint": 16.0, "hour": h, "airTemperature": 24.0 + h * 0.4, "dewTemperature": 16.0}
+        for h in range(24)
+    ]
+    from api import main
+    async def mock_get_weather(lat: float, lon: float):
+        return mock_weather
+
+    monkeypatch.setattr(main, "get_hourly_weather", mock_get_weather)
+    response = client.get("/api/weather/forecast?latitude=12.9716&longitude=77.5946")
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert len(data) == 24
+    assert "timestamp" in data[0]
+    assert "temperature" in data[0]
+    assert "dewpoint" in data[0]
+    assert data[0]["temperature"] == 24.0
+    print("[PASS] Test 8: GET /api/weather/forecast succeeded with 24 hours of weather data")
+
+
+def test_weather_forecast_error(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Test 9: GET /api/weather/forecast returns 502 on upstream connection error."""
+    from api import main
+    async def mock_failing_weather(lat: float, lon: float):
+        raise RuntimeError("Open-Meteo connection timeout")
+
+    monkeypatch.setattr(main, "get_hourly_weather", mock_failing_weather)
+    response = client.get("/api/weather/forecast?latitude=12.9716&longitude=77.5946")
+    assert response.status_code == 502
+    assert "Failed to fetch live weather" in response.json()["detail"]
+    print("[PASS] Test 9: GET /api/weather/forecast correctly returns 502 on upstream failure")
+
+

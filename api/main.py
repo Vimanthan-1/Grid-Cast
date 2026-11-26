@@ -22,6 +22,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from api.optimizer import solve_schedule
+from api.weather import get_hourly_weather
 from api.schemas import (
     BuildingMetadata,
     ForecastResponse,
@@ -36,6 +37,7 @@ from api.schemas import (
     PredictUnseenRequest,
     PredictUnseenResponse,
     TariffResponse,
+    WeatherForecastItem,
 )
 
 app = FastAPI(
@@ -229,6 +231,31 @@ def get_forecast(date: str) -> Any:
         predicted_kwh=forecast_data["predicted_kwh"],
         summary=ForecastSummary(**forecast_data["summary"]),
     )
+
+
+@app.get(
+    "/api/weather/forecast",
+    response_model=List[WeatherForecastItem],
+    tags=["Weather"],
+    summary="Fetch real-time 24-hour weather forecast via Open-Meteo",
+    responses={
+        502: {"description": "Upstream weather service connection failure"}
+    },
+)
+async def get_weather_forecast(latitude: float = 12.9716, longitude: float = 77.5946) -> Any:
+    """
+    Fetch real-time 24-hour outdoor air and dew point temperatures for the next day
+    from Open-Meteo public API without requiring an API key.
+    Default coordinates are for Bengaluru, India (12.9716° N, 77.5946° E).
+    """
+    try:
+        weather_data = await get_hourly_weather(lat=latitude, lon=longitude)
+        return weather_data
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Failed to fetch live weather from Open-Meteo: {str(exc)}",
+        )
 
 
 @app.post(

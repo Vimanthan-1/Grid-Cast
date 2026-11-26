@@ -8,7 +8,15 @@ import {
   CartesianGrid,
   Tooltip,
 } from "recharts";
-import { fetchPredictUnseen } from "../api";
+import { fetchPredictUnseen, fetchLiveWeather } from "../api";
+
+const SITE_COORDINATES = {
+  Hog: { city: "Bengaluru", lat: 12.9716, lon: 77.5946 },
+  Panther: { city: "Mumbai", lat: 19.0760, lon: 72.8777 },
+  Rat: { city: "Delhi NCR", lat: 28.6139, lon: 77.2090 },
+  Bear: { city: "Pune", lat: 18.5204, lon: 73.8567 },
+  Fox: { city: "Chennai", lat: 13.0827, lon: 80.2707 },
+};
 
 export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
   // Form input states
@@ -30,38 +38,78 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
   const [error, setError] = useState(null);
   const [result, setResult] = useState(null);
 
+  // Live Weather states
+  const [liveWeather, setLiveWeather] = useState(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+  const [weatherError, setWeatherError] = useState(null);
+
+  const handleFetchLiveWeather = async () => {
+    setWeatherLoading(true);
+    setWeatherError(null);
+    const coords = SITE_COORDINATES[climateSite] || SITE_COORDINATES.Hog;
+    try {
+      const data = await fetchLiveWeather(coords.lat, coords.lon);
+      setLiveWeather(data);
+      if (Array.isArray(data) && data.length > 0) {
+        const maxT = Math.max(...data.map((d) => d.temperature));
+        setPeakTemp(Math.round(maxT));
+      }
+    } catch (err) {
+      setWeatherError(err.message || "Failed to fetch live weather");
+    } finally {
+      setWeatherLoading(false);
+    }
+  };
+
   // Auto-scale shiftable assets when square footage or building type changes
-  const autoScaleChiller = (areaSqft, type) => {
+  const autoScaleChiller = (areaSqft, type, customDuration = null) => {
     // Sizing factor: kWh per 1000 sq ft for thermal shift block
     let density = 1.6; // default Office
-    if (type === "Healthcare") density = 2.4;
-    else if (type === "Education") density = 1.4;
-    else if (type === "Retail") density = 2.0;
-    else if (type === "Lodging/residential") density = 1.8;
-    else if (type === "Warehouse/storage") density = 1.0;
+    let defaultHours = 4;
+    if (type === "Healthcare") { density = 2.4; defaultHours = 6; }
+    else if (type === "Education") { density = 1.4; defaultHours = 3; }
+    else if (type === "Retail") { density = 2.0; defaultHours = 4; }
+    else if (type === "Lodging/residential") { density = 1.8; defaultHours = 4; }
+    else if (type === "Warehouse/storage") { density = 1.0; defaultHours = 6; }
 
+    const dur = customDuration || defaultHours;
     const scaledKwh = Math.max(50, Math.round((Number(areaSqft) / 1000) * density));
-    const scaledRate = Math.max(15, Math.round(scaledKwh / 4));
+    const scaledRate = Math.max(15, Math.round(scaledKwh / dur));
     setChillerKwh(scaledKwh);
     setChillerRate(scaledRate);
 
-    // Auto-scale EV Fleet Charging proportional to facility size
+    // Auto-scale EV Fleet Charging proportional to facility size (target 3h block)
     const scaledEv = Math.max(25, Math.round(scaledKwh * 0.5));
-    const scaledEvRate = Math.max(10, Math.round(scaledEv / 4));
+    const scaledEvRate = Math.max(10, Math.round(scaledEv / 3));
     setEvKwh(scaledEv);
     setEvRate(scaledEvRate);
+    setResult(null);
+  };
+
+  const handleSetChillerDuration = (hours) => {
+    const rate = Math.max(10, Math.round(chillerKwh / hours));
+    setChillerRate(rate);
+    setResult(null);
+  };
+
+  const handleSetEvDuration = (hours) => {
+    const rate = Math.max(5, Math.round(evKwh / hours));
+    setEvRate(rate);
+    setResult(null);
   };
 
   const handleSqftChange = (e) => {
     const val = Number(e.target.value);
     setSqft(val);
     autoScaleChiller(val, buildingType);
+    setResult(null);
   };
 
   const handleTypeChange = (e) => {
     const val = e.target.value;
     setBuildingType(val);
     autoScaleChiller(sqft, val);
+    setResult(null);
   };
 
   // Weather presets handler
@@ -98,6 +146,14 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
     // Convert sqft to sqm (1 sqft ≈ 0.0929 sqm)
     const sqm = Math.round(Number(sqft) * 0.0929);
 
+    const weatherList = (liveWeather && Array.isArray(liveWeather) && liveWeather.length === 24)
+      ? liveWeather.map((d, i) => ({
+          hour: i,
+          airTemperature: d.temperature,
+          dewTemperature: d.dewpoint,
+        }))
+      : generateWeatherForecast(Number(peakTemp));
+
     const payload = {
       building_metadata: {
         primaryspaceusage: buildingType,
@@ -105,7 +161,7 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
         site_id: climateSite,
         numberoffloors: Number(numFloors),
       },
-      weather_forecast: generateWeatherForecast(Number(peakTemp)),
+      weather_forecast: weatherList,
       assets: [
         { name: "Chiller Pre-cooling", total_kwh: Number(chillerKwh), max_rate_kw: Number(chillerRate), max_rate: Number(chillerRate) },
         { name: "EV Fleet Charging", total_kwh: Number(evKwh), max_rate_kw: Number(evRate), max_rate: Number(evRate) },
@@ -141,13 +197,13 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
     const scaledPreds = baseCurve.map((k) => Math.round(k * scaleFactor));
     const totalPred = scaledPreds.reduce((a, b) => a + b, 0);
 
-    const chillerBlock = Math.max(1, Math.round(chillerKwh / chillerRate));
-    const evBlock = Math.max(1, Math.round(evKwh / evRate));
+    const chillerBlock = Math.max(1, Math.min(12, Math.round(chillerKwh / chillerRate)));
+    const evBlock = Math.max(1, Math.min(12, Math.round(evKwh / evRate)));
 
     const chillerOpt = Array.from({ length: chillerBlock }, (_, i) => 10 + i);
-    const evOpt = Array.from({ length: evBlock }, (_, i) => 14 + i);
-    const chillerBase = Array.from({ length: chillerBlock }, (_, i) => 18 + i);
-    const evBase = Array.from({ length: evBlock }, (_, i) => 18 + i);
+    const evOpt = Array.from({ length: evBlock }, (_, i) => Math.min(21 - evBlock, 10 + chillerBlock) + i);
+    const chillerBase = Array.from({ length: chillerBlock }, (_, i) => Math.max(8, 22 - chillerBlock) + i);
+    const evBase = Array.from({ length: evBlock }, (_, i) => Math.max(8, 22 - evBlock) + i);
 
     const chillerBaseCost = chillerKwh * 9.0;
     const chillerOptCost = chillerKwh * 7.0;
@@ -183,7 +239,10 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
             baseline_hours: chillerBase,
             optimized_cost_inr: chillerOptCost,
             baseline_cost_inr: chillerBaseCost,
+            max_rate_kw: chillerRate,
             max_rate: chillerRate,
+            total_kwh: chillerKwh,
+            duration_hours: chillerBlock,
           },
           {
             name: "EV Fleet Charging",
@@ -191,7 +250,10 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
             baseline_hours: evBase,
             optimized_cost_inr: evOptCost,
             baseline_cost_inr: evBaseCost,
+            max_rate_kw: evRate,
             max_rate: evRate,
+            total_kwh: evKwh,
+            duration_hours: evBlock,
           },
         ],
       },
@@ -205,8 +267,8 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
     const assetsList = displayResult?.optimization?.assets && displayResult.optimization.assets.length > 0
       ? displayResult.optimization.assets
       : [
-          { name: "Chiller Pre-cooling", optimized_hours: [10, 11, 12, 13], baseline_hours: [18, 19, 20, 21], max_rate: chillerRate },
-          { name: "EV Fleet Charging", optimized_hours: [14, 15, 16, 17], baseline_hours: [18, 19, 20, 21], max_rate: evRate },
+          { name: "Chiller Pre-cooling", optimized_hours: [10, 11, 12, 13], baseline_hours: [18, 19, 20, 21], max_rate: chillerRate, total_kwh: chillerKwh },
+          { name: "EV Fleet Charging", optimized_hours: [14, 15, 16, 17], baseline_hours: [18, 19, 20, 21], max_rate: evRate, total_kwh: evKwh },
         ];
 
     return hours.map((h) => {
@@ -215,9 +277,21 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
       let optShiftable = 0;
 
       assetsList.forEach((a) => {
-        const rate = a.max_rate || (a.name.includes("EV") ? evRate : chillerRate);
-        if (a.baseline_hours && a.baseline_hours.includes(h)) baseShiftable += rate;
-        if (a.optimized_hours && a.optimized_hours.includes(h)) optShiftable += rate;
+        const rate = a.max_rate_kw || a.max_rate || (a.name.includes("EV") ? evRate : chillerRate);
+
+        if (a.baseline_hours && a.baseline_hours.includes(h)) {
+          const baseHourly = a.total_kwh && a.baseline_hours.length > 0
+            ? a.total_kwh / a.baseline_hours.length
+            : rate;
+          baseShiftable += baseHourly;
+        }
+
+        if (a.optimized_hours && a.optimized_hours.includes(h)) {
+          const optHourly = a.optimized_kwh_per_hour && a.optimized_kwh_per_hour[String(h)] !== undefined
+            ? Number(a.optimized_kwh_per_hour[String(h)])
+            : (a.total_kwh && a.optimized_hours.length > 0 ? a.total_kwh / a.optimized_hours.length : rate);
+          optShiftable += optHourly;
+        }
       });
 
       return {
@@ -227,7 +301,7 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
         rawLoad: Math.round(baseLoad),
       };
     });
-  }, [displayResult, chillerRate, evRate]);
+  }, [displayResult, chillerKwh, chillerRate, evKwh, evRate]);
 
   // Total 24h Building Electricity Bill calculation
   const totalBuildingBill = useMemo(() => {
@@ -248,9 +322,15 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
       let bShift = 0;
       let oShift = 0;
       assetsList.forEach((a) => {
-        const aRate = a.max_rate || (a.name.includes("EV") ? evRate : chillerRate);
-        if (a.baseline_hours && a.baseline_hours.includes(h)) bShift += aRate;
-        if (a.optimized_hours && a.optimized_hours.includes(h)) oShift += aRate;
+        const aRate = a.max_rate_kw || a.max_rate || (a.name.includes("EV") ? evRate : chillerRate);
+        if (a.baseline_hours && a.baseline_hours.includes(h)) {
+          bShift += (a.total_kwh && a.baseline_hours.length > 0 ? a.total_kwh / a.baseline_hours.length : aRate);
+        }
+        if (a.optimized_hours && a.optimized_hours.includes(h)) {
+          oShift += (a.optimized_kwh_per_hour && a.optimized_kwh_per_hour[String(h)] !== undefined
+            ? Number(a.optimized_kwh_per_hour[String(h)])
+            : (a.total_kwh && a.optimized_hours.length > 0 ? a.total_kwh / a.optimized_hours.length : aRate));
+        }
       });
 
       baselineTotal += (load + bShift) * rate;
@@ -261,7 +341,7 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
       baseline: Math.round(baselineTotal),
       optimized: Math.round(optTotal),
     };
-  }, [displayResult, chillerRate, evRate]);
+  }, [displayResult, chillerKwh, chillerRate, evKwh, evRate]);
 
   const dailySavings = displayResult.optimization.total_savings_inr ?? displayResult.optimization.savings_inr ?? 600;
   const annualSavings = Math.round(dailySavings * 365);
@@ -343,7 +423,10 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
             <input
               type="number"
               value={numFloors}
-              onChange={(e) => setNumFloors(Number(e.target.value))}
+              onChange={(e) => {
+                setNumFloors(Number(e.target.value));
+                setResult(null);
+              }}
               min="1"
               max="60"
               className="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm font-mono text-mono-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary focus:outline-none tabular-nums"
@@ -361,7 +444,11 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
               </span>
               <select
                 value={climateSite}
-                onChange={(e) => setClimateSite(e.target.value)}
+                onChange={(e) => {
+                  setClimateSite(e.target.value);
+                  setLiveWeather(null);
+                  setResult(null);
+                }}
                 className="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest pl-10 pr-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary"
               >
                 <option value="Hog">Bengaluru · Tropical Savanna (BESCOM ToU · Hog Site)</option>
@@ -373,73 +460,79 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
             </div>
           </label>
 
-          {/* Tomorrow's Weather Forecast */}
-          <div className="flex flex-col gap-gutter-xs">
+          {/* Real-Time Live Weather Integration (Open-Meteo) */}
+          <div className="flex flex-col gap-gutter-xs bg-light-surface-container-low border border-light-outline-variant rounded-md p-3">
             <div className="flex items-center justify-between">
-              <span className="font-label text-label-md text-light-on-surface font-semibold">
-                Tomorrow&#39;s Peak Outdoor Temp
+              <span className="font-label text-label-md text-light-on-surface font-semibold flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-emerald-800 text-lg">wb_sunny</span>
+                Live Weather ({SITE_COORDINATES[climateSite]?.city || "Bengaluru"})
               </span>
-              <span className="font-mono text-mono-sm text-light-primary font-bold">
-                {peakTemp}°C
-              </span>
+              {liveWeather ? (
+                <span className="font-mono text-mono-sm text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded font-bold flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />
+                  Peak: {peakTemp}°C
+                </span>
+              ) : (
+                <span className="font-mono text-mono-sm text-light-primary font-bold">
+                  {peakTemp}°C
+                </span>
+              )}
             </div>
-            <input
-              type="range"
-              min="20"
-              max="45"
-              value={peakTemp}
-              onChange={(e) => {
-                setPeakTemp(Number(e.target.value));
-                setWeatherPreset("custom");
-              }}
-              className="w-full accent-emerald-700 cursor-pointer"
-            />
-            <div className="grid grid-cols-4 gap-1 mt-1">
-              <button
-                type="button"
-                onClick={() => handlePreset("mild")}
-                className={`text-[11px] py-1 px-1 rounded border font-medium ${
-                  weatherPreset === "mild"
-                    ? "bg-emerald-100 border-emerald-300 text-emerald-800"
-                    : "bg-slate-50 border-slate-200 text-slate-600"
-                }`}
-              >
-                Mild 25°
-              </button>
-              <button
-                type="button"
-                onClick={() => handlePreset("warm")}
-                className={`text-[11px] py-1 px-1 rounded border font-medium ${
-                  weatherPreset === "warm"
-                    ? "bg-emerald-100 border-emerald-300 text-emerald-800"
-                    : "bg-slate-50 border-slate-200 text-slate-600"
-                }`}
-              >
-                Warm 32°
-              </button>
-              <button
-                type="button"
-                onClick={() => handlePreset("humid")}
-                className={`text-[11px] py-1 px-1 rounded border font-medium ${
-                  weatherPreset === "humid"
-                    ? "bg-emerald-100 border-emerald-300 text-emerald-800"
-                    : "bg-slate-50 border-slate-200 text-slate-600"
-                }`}
-              >
-                Humid 30°
-              </button>
-              <button
-                type="button"
-                onClick={() => handlePreset("heatwave")}
-                className={`text-[11px] py-1 px-1 rounded border font-medium ${
-                  weatherPreset === "heatwave"
-                    ? "bg-red-100 border-red-300 text-red-800"
-                    : "bg-slate-50 border-slate-200 text-slate-600"
-                }`}
-              >
-                Heat 39°
-              </button>
-            </div>
+
+            <button
+              type="button"
+              onClick={handleFetchLiveWeather}
+              disabled={weatherLoading}
+              className="mt-1 w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container text-xs font-semibold shadow-sm transition-colors disabled:opacity-60"
+            >
+              {weatherLoading ? (
+                <>
+                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span>Fetching Open-Meteo Satellite Weather...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-base">cloud_sync</span>
+                  <span>Fetch Live Weather ({SITE_COORDINATES[climateSite]?.city || "India"})</span>
+                </>
+              )}
+            </button>
+
+            {weatherError && (
+              <div className="p-2 bg-red-50 border border-red-200 text-red-700 rounded text-[11px] font-mono mt-1">
+                ⚠️ {weatherError}
+              </div>
+            )}
+
+            {/* Live Weather Forecast Table */}
+            {liveWeather && liveWeather.length > 0 && (
+              <div className="mt-2 flex flex-col gap-1.5 bg-white p-2.5 rounded border border-light-outline-variant">
+                <div className="flex items-center justify-between text-[11px] text-slate-700 font-semibold border-b border-slate-100 pb-1">
+                  <span>Open-Meteo 24h Hourly Feed</span>
+                  <span className="text-emerald-700 font-mono">24 Hours Live</span>
+                </div>
+                <div className="grid grid-cols-6 gap-1 text-center font-mono text-[10px]">
+                  {liveWeather.filter((_, idx) => idx % 4 === 0).map((w, idx) => (
+                    <div key={idx} className="bg-slate-50 border border-slate-200 rounded p-1">
+                      <div className="text-slate-500 font-bold">{String(w.hour ?? (idx * 4)).padStart(2, "0")}:00</div>
+                      <div className="text-slate-800 font-bold">{w.temperature}°</div>
+                      <div className="text-slate-400 text-[9px]">{w.dewpoint}° dew</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between text-[10px] text-slate-500 pt-0.5">
+                  <span>Min: {Math.min(...liveWeather.map(w => w.temperature))}°C</span>
+                  <span>Peak: {Math.max(...liveWeather.map(w => w.temperature))}°C</span>
+                  <span>Avg Dew: {(liveWeather.reduce((a, b) => a + b.dewpoint, 0) / liveWeather.length).toFixed(1)}°C</span>
+                </div>
+              </div>
+            )}
+
+            {!liveWeather && (
+              <p className="text-[11px] text-slate-500 mt-1 italic">
+                Click &#34;Fetch Live Weather&#34; to pull real-time hourly temperature and dew point from Open-Meteo for the selected Indian city.
+              </p>
+            )}
           </div>
 
           {/* Multi-Asset Flexibility Parameters */}
@@ -461,8 +554,8 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                   <span className="material-symbols-outlined text-emerald-700 text-xs">ac_unit</span>
                   Asset 1: Chiller Pre-cooling
                 </span>
-                <span className="text-[10px] font-mono text-emerald-800 font-semibold">
-                  {Math.round(chillerKwh / chillerRate)}h Block
+                <span className="text-[10px] font-mono text-emerald-800 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                  {Math.round(chillerKwh / chillerRate)}h Block ({chillerRate} kW)
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -471,7 +564,10 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                   <input
                     type="number"
                     value={chillerKwh}
-                    onChange={(e) => setChillerKwh(Number(e.target.value))}
+                    onChange={(e) => {
+                      setChillerKwh(Number(e.target.value));
+                      setResult(null);
+                    }}
                     min="20"
                     max="5000"
                     step="10"
@@ -483,13 +579,33 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                   <input
                     type="number"
                     value={chillerRate}
-                    onChange={(e) => setChillerRate(Number(e.target.value))}
+                    onChange={(e) => {
+                      setChillerRate(Number(e.target.value));
+                      setResult(null);
+                    }}
                     min="10"
                     max="1000"
                     step="5"
                     className="w-full rounded border border-light-outline-variant p-1 text-xs font-mono bg-white"
                   />
                 </label>
+              </div>
+              <div className="flex items-center gap-1 pt-1 border-t border-slate-100">
+                <span className="text-[9px] text-slate-500 font-semibold">Shift Duration:</span>
+                {[2, 3, 4, 5, 6].map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    onClick={() => handleSetChillerDuration(hrs)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
+                      Math.round(chillerKwh / chillerRate) === hrs
+                        ? "bg-emerald-700 text-white shadow-xs"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {hrs}h
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -500,8 +616,8 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                   <span className="material-symbols-outlined text-blue-700 text-xs">ev_station</span>
                   Asset 2: EV Fleet Charging
                 </span>
-                <span className="text-[10px] font-mono text-blue-800 font-semibold">
-                  {Math.round(evKwh / evRate)}h Block
+                <span className="text-[10px] font-mono text-blue-800 font-semibold bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                  {Math.round(evKwh / evRate)}h Block ({evRate} kW)
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -510,7 +626,10 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                   <input
                     type="number"
                     value={evKwh}
-                    onChange={(e) => setEvKwh(Number(e.target.value))}
+                    onChange={(e) => {
+                      setEvKwh(Number(e.target.value));
+                      setResult(null);
+                    }}
                     min="10"
                     max="2000"
                     step="5"
@@ -522,13 +641,33 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                   <input
                     type="number"
                     value={evRate}
-                    onChange={(e) => setEvRate(Number(e.target.value))}
+                    onChange={(e) => {
+                      setEvRate(Number(e.target.value));
+                      setResult(null);
+                    }}
                     min="5"
                     max="500"
                     step="5"
                     className="w-full rounded border border-light-outline-variant p-1 text-xs font-mono bg-white"
                   />
                 </label>
+              </div>
+              <div className="flex items-center gap-1 pt-1 border-t border-slate-100">
+                <span className="text-[9px] text-slate-500 font-semibold">Shift Duration:</span>
+                {[1, 2, 3, 4, 5].map((hrs) => (
+                  <button
+                    key={hrs}
+                    type="button"
+                    onClick={() => handleSetEvDuration(hrs)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
+                      Math.round(evKwh / evRate) === hrs
+                        ? "bg-blue-700 text-white shadow-xs"
+                        : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    }`}
+                  >
+                    {hrs}h
+                  </button>
+                ))}
               </div>
             </div>
 

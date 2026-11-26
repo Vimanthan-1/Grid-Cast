@@ -68,3 +68,8 @@ export async function fetchPredictUnseen(body) {
     body: JSON.stringify(body),
   });
 }
+
+export async function fetchLiveWeather(lat = 12.9716, lon = 77.5946) {
+  return request(`/api/weather/forecast?latitude=${lat}&longitude=${lon}`);
+}
+
