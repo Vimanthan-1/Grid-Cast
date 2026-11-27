@@ -180,3 +180,127 @@ def test_weather_forecast_error(client: TestClient, monkeypatch: pytest.MonkeyPa
     print("[PASS] Test 9: GET /api/weather/forecast correctly returns 502 on upstream failure")
 
 
+def test_portfolio_summary(client: TestClient) -> None:
+    """Test 10: GET /api/portfolio/summary returns aggregated metrics."""
+    response = client.get("/api/portfolio/summary")
+    assert response.status_code == 200, f"Expected 200, got {response.status_code}: {response.text}"
+    data = response.json()
+    assert "total_savings_inr" in data
+    assert "total_energy_shifted_kwh" in data
+    assert "buildings_count" in data
+    assert data["buildings_count"] >= 4
+    assert data["total_savings_inr"] > 0
+    print(f"[PASS] Test 10: /api/portfolio/summary returned count={data['buildings_count']}, savings=Rs {data['total_savings_inr']}")
+
+
+def test_buildings_crud(client: TestClient) -> None:
+    """Test 11: Full CRUD on /api/buildings."""
+    # 1. List buildings (seeded 4)
+    response = client.get("/api/buildings")
+    assert response.status_code == 200
+    initial_list = response.json()
+    assert len(initial_list) >= 4
+    initial_count = len(initial_list)
+
+    # 2. Create building
+    payload = {
+        "name": "Kolkata Commercial Center",
+        "type": "Office",
+        "sqm": 18000,
+        "status": "Optimized",
+        "monthly_savings_inr": 510000.0,
+        "energy_shifted_kwh": 16000.0,
+    }
+    create_res = client.post("/api/buildings", json=payload)
+    assert create_res.status_code == 201
+    created_b = create_res.json()
+    assert created_b["name"] == "Kolkata Commercial Center"
+    b_id = created_b["id"]
+
+    # 3. Get single building
+    get_res = client.get(f"/api/buildings/{b_id}")
+    assert get_res.status_code == 200
+    assert get_res.json()["name"] == "Kolkata Commercial Center"
+
+    # 4. Update building
+    update_payload = {"name": "Kolkata Tech Hub", "status": "Warning", "monthly_savings_inr": 540000.0}
+    put_res = client.put(f"/api/buildings/{b_id}", json=update_payload)
+    assert put_res.status_code == 200
+    updated_b = put_res.json()
+    assert updated_b["name"] == "Kolkata Tech Hub"
+    assert updated_b["status"] == "Warning"
+    assert updated_b["monthly_savings_inr"] == 540000.0
+
+    # 5. Delete building
+    del_res = client.delete(f"/api/buildings/{b_id}")
+    assert del_res.status_code == 200
+    assert del_res.json()["status"] == "deleted"
+
+    # 6. Verify 404 after deletion
+    get_after_del = client.get(f"/api/buildings/{b_id}")
+    assert get_after_del.status_code == 404
+
+    # 7. Verify count is restored
+    final_list = client.get("/api/buildings").json()
+    assert len(final_list) == initial_count
+    print(f"[PASS] Test 11: /api/buildings CRUD lifecycle verified successfully")
+
+
+
+def test_portfolio_summary_and_buildings_crud(client: TestClient) -> None:
+    """Test 10: Multi-Building SaaS CRUD operations and Portfolio summary endpoint."""
+    # 1. GET /api/buildings -> initial seeded buildings
+    res_list = client.get("/api/buildings")
+    assert res_list.status_code == 200
+    buildings = res_list.json()
+    assert len(buildings) >= 4, f"Expected at least 4 seeded buildings, got {len(buildings)}"
+    names = [b["name"] for b in buildings]
+    assert "Bengaluru Tech Park" in names
+
+    # 2. GET /api/portfolio/summary -> aggregated metrics
+    res_summary = client.get("/api/portfolio/summary")
+    assert res_summary.status_code == 200
+    summary = res_summary.json()
+    assert "total_savings_inr" in summary
+    assert "total_energy_shifted_kwh" in summary
+    assert summary["buildings_count"] >= 4
+
+    # 3. POST /api/buildings -> create new building
+    new_building_payload = {
+        "name": "Kolkata Fintech Center",
+        "type": "Office",
+        "sqm": 11000,
+        "status": "Optimized",
+        "monthly_savings_inr": 313500.0,
+        "energy_shifted_kwh": 10450.0,
+    }
+    res_create = client.post("/api/buildings", json=new_building_payload)
+    assert res_create.status_code == 201
+    created_b = res_create.json()
+    b_id = created_b["id"]
+    assert created_b["name"] == "Kolkata Fintech Center"
+
+    # 4. GET /api/buildings/{id} -> fetch single building
+    res_get = client.get(f"/api/buildings/{b_id}")
+    assert res_get.status_code == 200
+    assert res_get.json()["name"] == "Kolkata Fintech Center"
+
+    # 5. PUT /api/buildings/{id} -> update building
+    update_payload = {"status": "Warning", "monthly_savings_inr": 290000.0}
+    res_put = client.put(f"/api/buildings/{b_id}", json=update_payload)
+    assert res_put.status_code == 200
+    assert res_put.json()["status"] == "Warning"
+    assert res_put.json()["monthly_savings_inr"] == 290000.0
+
+    # 6. DELETE /api/buildings/{id} -> delete building
+    res_del = client.delete(f"/api/buildings/{b_id}")
+    assert res_del.status_code == 200
+    assert res_del.json()["status"] == "deleted"
+
+    # Verify deleted
+    res_404 = client.get(f"/api/buildings/{b_id}")
+    assert res_404.status_code == 404
+    print("[PASS] Test 10: Multi-Building SaaS CRUD operations and Portfolio summary verified")
+
+
+

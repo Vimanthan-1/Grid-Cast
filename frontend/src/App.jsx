@@ -1,10 +1,17 @@
 import React, { useState, useEffect } from "react";
+import {
+  BrowserRouter,
+  Routes,
+  Route,
+  Navigate,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
 import Sidebar from "./components/Sidebar";
 import Header from "./components/Header";
 import BuildingDashboard from "./components/BuildingDashboard";
+import Portfolio from "./components/Portfolio";
 import ZeroShotPrediction from "./components/ZeroShotPrediction";
-import PortfolioOverview from "./components/PortfolioOverview";
-import HowItWorks from "./components/HowItWorks";
 import {
   fetchHealth,
   fetchPortfolio,
@@ -27,43 +34,25 @@ const OPTIMIZE_DEFAULT_BODY = {
   peak_cap_kwh: 950.0,
 };
 
-export default function App() {
-  // Read initial tab from URL hash/param, defaulting to 'unseen' if requested or 'building'
-  const getInitialTab = () => {
-    if (typeof window !== "undefined") {
-      const hash = window.location.hash.replace("#", "").toLowerCase();
-      if (["building", "unseen", "portfolio", "how-it-works"].includes(hash)) {
-        return hash;
-      }
-      const params = new URLSearchParams(window.location.search);
-      const tab = params.get("tab")?.toLowerCase();
-      if (["building", "unseen", "portfolio", "how-it-works"].includes(tab)) {
-        return tab;
-      }
-    }
-    return "unseen"; // Default directly to unseen so user lands right on the Unseen Simulator!
+function AppContent() {
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Determine active section from pathname
+  const getActiveTab = () => {
+    const p = location.pathname;
+    if (p.startsWith("/building")) return "building";
+    if (p === "/unseen") return "unseen";
+    return "portfolio";
   };
 
-  // Navigation active tab: 'building' | 'unseen' | 'portfolio' | 'how-it-works'
-  const [activeTab, setActiveTabState] = useState(getInitialTab);
+  const activeTab = getActiveTab();
 
-  const setActiveTab = (tab) => {
-    setActiveTabState(tab);
-    if (typeof window !== "undefined") {
-      window.location.hash = tab;
-    }
+  const handleTabChange = (tab) => {
+    if (tab === "portfolio") navigate("/");
+    else if (tab === "building") navigate("/building/1");
+    else if (tab === "unseen") navigate("/unseen");
   };
-
-  useEffect(() => {
-    const handleHashChange = () => {
-      const hash = window.location.hash.replace("#", "").toLowerCase();
-      if (["building", "unseen", "portfolio", "how-it-works"].includes(hash)) {
-        setActiveTabState(hash);
-      }
-    };
-    window.addEventListener("hashchange", handleHashChange);
-    return () => window.removeEventListener("hashchange", handleHashChange);
-  }, []);
 
   // System Health state for Header status badge
   const [healthStatus, setHealthStatus] = useState("checking");
@@ -145,89 +134,71 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface font-body antialiased">
       {/* Persistent Left Navigation Rail */}
-      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
+      <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} />
 
       {/* Main Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col min-h-screen">
+      <div className="flex-1 min-w-0 flex flex-col">
         {/* Sticky Top Header */}
         <Header
           activeTab={activeTab}
-          setActiveTab={setActiveTab}
+          setActiveTab={handleTabChange}
           healthStatus={healthStatus}
         />
 
-        {/* Prominent View Switcher Pills */}
-        <nav aria-label="Quick View Switcher" className="bg-light-surface-container-low border-b border-light-outline-variant px-gutter-lg lg:px-gutter-xl py-2.5 flex items-center justify-center gap-3 shadow-xs">
-          <button
-            type="button"
-            onClick={() => setActiveTab("building")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-full font-title text-sm transition-all duration-150 font-semibold cursor-pointer ${
-              activeTab === "building"
-                ? "bg-light-primary text-light-on-primary shadow-sm ring-2 ring-emerald-800"
-                : "bg-white text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface border border-light-outline-variant"
-            }`}
-          >
-            <span className="material-symbols-outlined text-base" aria-hidden="true">domain</span>
-            <span>Benchmark Building (Hog_office_Bryan)</span>
-          </button>
+        {/* Dynamic Route Router */}
+        <Routes>
+          {/* Default Route: Portfolio Dashboard */}
+          <Route path="/" element={<Portfolio />} />
 
-          <button
-            type="button"
-            onClick={() => setActiveTab("unseen")}
-            className={`inline-flex items-center gap-2 px-4 py-2 rounded-full font-title text-sm transition-all duration-150 font-semibold cursor-pointer ${
-              activeTab === "unseen"
-                ? "bg-light-primary text-light-on-primary shadow-sm ring-2 ring-emerald-500/50"
-                : "bg-white text-light-on-surface-variant hover:bg-light-surface-container hover:text-light-on-surface border border-light-outline-variant"
-            }`}
-          >
-            <span className="material-symbols-outlined text-base" aria-hidden="true">psychology</span>
-            <span>New Building Simulator (Zero-Shot)</span>
-            <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wider ${
-              activeTab === "unseen" ? "bg-emerald-300 text-emerald-950" : "bg-emerald-100 text-emerald-800"
-            }`}>
-              Universal ML
-            </span>
-          </button>
-        </nav>
-
-        {/* View Router */}
-        {activeTab === "building" && (
-          <BuildingDashboard
-            portfolioData={portfolioData}
-            portfolioError={portfolioError}
-            portfolioLoading={portfolioLoading}
-            forecastData={forecastData}
-            forecastError={forecastError}
-            forecastLoading={forecastLoading}
-            optimizeData={optimizeData}
-            optimizeError={optimizeError}
-            optimizeLoading={optimizeLoading}
-            optimizeBody={optimizeBody}
-            onReoptimize={handleRunOptimize}
-            tariffData={tariffData}
-            tariffError={tariffError}
-            tariffLoading={tariffLoading}
+          {/* Building View with dynamic building :id parameter */}
+          <Route
+            path="/building/:id"
+            element={
+              <BuildingDashboard
+                portfolioData={portfolioData}
+                portfolioError={portfolioError}
+                portfolioLoading={portfolioLoading}
+                forecastData={forecastData}
+                forecastError={forecastError}
+                forecastLoading={forecastLoading}
+                optimizeData={optimizeData}
+                optimizeError={optimizeError}
+                optimizeLoading={optimizeLoading}
+                optimizeBody={optimizeBody}
+                onReoptimize={handleRunOptimize}
+                tariffData={tariffData}
+                tariffError={tariffError}
+                tariffLoading={tariffLoading}
+              />
+            }
           />
-        )}
 
-        {activeTab === "unseen" && (
-          <ZeroShotPrediction
-            metadataOptions={metadataOptions}
-            tariffData={tariffData}
+          {/* Fallback building route without ID -> redirects to building 1 */}
+          <Route path="/building" element={<Navigate to="/building/1" replace />} />
+
+          {/* Zero-Shot Simulator */}
+          <Route
+            path="/unseen"
+            element={
+              <ZeroShotPrediction
+                metadataOptions={metadataOptions}
+                tariffData={tariffData}
+              />
+            }
           />
-        )}
 
-        {activeTab === "portfolio" && (
-          <PortfolioOverview
-            setActiveTab={setActiveTab}
-            portfolioData={portfolioData}
-          />
-        )}
-
-        {activeTab === "how-it-works" && (
-          <HowItWorks setActiveTab={setActiveTab} />
-        )}
+          {/* Catch-all redirect to Portfolio */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
       </div>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AppContent />
+    </BrowserRouter>
   );
 }

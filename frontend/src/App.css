@@ -8,3 +8,15 @@
 .animate-spin {
   animation: spin 1s linear infinite;
 }
+
+/* Global Sticky Header & Sidebar Utilities */
+.sticky-top-header {
+  position: -webkit-sticky;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background-color: rgba(247, 250, 247, 0.95);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+

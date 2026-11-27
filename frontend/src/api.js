@@ -57,6 +57,40 @@ export async function fetchPortfolio() {
   return request("/api/portfolio");
 }
 
+export async function fetchPortfolioSummary() {
+  return request("/api/portfolio/summary");
+}
+
+export async function fetchBuildings() {
+  return request("/api/buildings");
+}
+
+export async function fetchBuildingById(id) {
+  return request(`/api/buildings/${id}`);
+}
+
+export async function createBuilding(payload) {
+  return request("/api/buildings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateBuilding(id, payload) {
+  return request(`/api/buildings/${id}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteBuilding(id) {
+  return request(`/api/buildings/${id}`, {
+    method: "DELETE",
+  });
+}
+
 export async function fetchMetadataOptions() {
   return request("/api/metadata-options");
 }

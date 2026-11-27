@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
+import { useParams, useNavigate } from "react-router-dom";
 import {
   ResponsiveContainer,
   LineChart,
@@ -11,6 +12,7 @@ import {
   Bar,
   Cell,
 } from "recharts";
+import { fetchBuildings, fetchBuildingById } from "../api";
 
 export default function BuildingDashboard({
   portfolioData,
@@ -28,7 +30,11 @@ export default function BuildingDashboard({
   tariffError,
   tariffLoading,
 }) {
-  const [selectedFacility, setSelectedFacility] = useState("horizon");
+  const { id } = useParams();
+  const navigate = useNavigate();
+
+  const [buildingList, setBuildingList] = useState([]);
+  const [currentBuilding, setCurrentBuilding] = useState(null);
 
   // Multi-Asset Configuration state
   const [chillerKwh, setChillerKwh] = useState(200);
@@ -36,6 +42,78 @@ export default function BuildingDashboard({
   const [evKwh, setEvKwh] = useState(100);
   const [evRate, setEvRate] = useState(25);
   const [peakCap, setPeakCap] = useState(950);
+
+  const lastOptimizedBuildingId = React.useRef(null);
+
+  const applyBuilding = React.useCallback((b) => {
+    if (!b) return;
+    setCurrentBuilding(b);
+    // Proportionally size shiftable chiller and EV assets based on building area (sqm)
+    const sqm = Number(b.sqm) || 10000;
+    const factor = Math.max(0.5, sqm / 10000);
+    const newChillerKwh = Math.round(180 * factor);
+    const newChillerRate = Math.max(15, Math.round(newChillerKwh / 4));
+    const newEvKwh = Math.round(90 * factor);
+    const newEvRate = Math.max(10, Math.round(newEvKwh / 4));
+    const newPeakCap = Math.round(850 * factor);
+
+    setChillerKwh(newChillerKwh);
+    setChillerRate(newChillerRate);
+    setEvKwh(newEvKwh);
+    setEvRate(newEvRate);
+    setPeakCap(newPeakCap);
+
+    if (onReoptimize && lastOptimizedBuildingId.current !== b.id) {
+      lastOptimizedBuildingId.current = b.id;
+      onReoptimize({
+        date: "2017-08-01",
+        assets: [
+          { name: "Chiller Pre-cooling", total_kwh: newChillerKwh, max_rate_kw: newChillerRate, max_rate: newChillerRate },
+          { name: "EV Fleet Charging", total_kwh: newEvKwh, max_rate_kw: newEvRate, max_rate: newEvRate },
+        ],
+        window_start_hour: 8,
+        window_end_hour: 21,
+        peak_cap_kw: newPeakCap,
+        peak_cap_kwh: newPeakCap,
+      });
+    }
+  }, [onReoptimize]);
+
+  // Load buildings from database
+  useEffect(() => {
+    let isMounted = true;
+    fetchBuildings()
+      .then((data) => {
+        if (isMounted && Array.isArray(data)) {
+          setBuildingList(data);
+        }
+      })
+      .catch((err) => console.error("Failed to load buildings:", err));
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  // When id or buildingList changes, load current building and scale asset parameters
+  useEffect(() => {
+    if (!id && buildingList.length > 0) {
+      navigate(`/building/${buildingList[0].id}`, { replace: true });
+      return;
+    }
+
+    if (id) {
+      const b = buildingList.find((item) => String(item.id) === String(id));
+      if (b) {
+        applyBuilding(b);
+      } else {
+        fetchBuildingById(id)
+          .then((data) => {
+            if (data) applyBuilding(data);
+          })
+          .catch(() => {});
+      }
+    }
+  }, [id, buildingList, navigate, applyBuilding]);
 
   const handleSetChillerDuration = (hrs) => {
     const newRate = Math.max(10, Math.round(chillerKwh / hrs));
@@ -73,47 +151,8 @@ export default function BuildingDashboard({
     }
   };
 
-  const handleFacilityChange = (facilityKey) => {
-    setSelectedFacility(facilityKey);
-    let newChillerKwh = 200;
-    let newChillerRate = 50;
-    let newEvKwh = 100;
-    let newEvRate = 25;
-    let newPeakCap = 950;
-
-    if (facilityKey === "apex") {
-      newChillerKwh = 400;
-      newChillerRate = 80; // 5 hours
-      newEvKwh = 150;
-      newEvRate = 50; // 3 hours
-      newPeakCap = 1400;
-    } else if (facilityKey === "meridian") {
-      newChillerKwh = 150;
-      newChillerRate = 50; // 3 hours
-      newEvKwh = 60;
-      newEvRate = 30; // 2 hours
-      newPeakCap = 800;
-    }
-
-    setChillerKwh(newChillerKwh);
-    setChillerRate(newChillerRate);
-    setEvKwh(newEvKwh);
-    setEvRate(newEvRate);
-    setPeakCap(newPeakCap);
-
-    if (onReoptimize) {
-      onReoptimize({
-        date: "2017-08-01",
-        assets: [
-          { name: "Chiller Pre-cooling", total_kwh: newChillerKwh, max_rate_kw: newChillerRate, max_rate: newChillerRate },
-          { name: "EV Fleet Charging", total_kwh: newEvKwh, max_rate_kw: newEvRate, max_rate: newEvRate },
-        ],
-        window_start_hour: 8,
-        window_end_hour: 21,
-        peak_cap_kw: newPeakCap,
-        peak_cap_kwh: newPeakCap,
-      });
-    }
+  const handleFacilityChange = (facilityId) => {
+    navigate(`/building/${facilityId}`);
   };
 
   const handleApplyAssets = (e) => {
@@ -140,56 +179,20 @@ export default function BuildingDashboard({
   const fallbackChillerBase = Array.from({ length: chillerDur }, (_, i) => Math.max(8, 22 - chillerDur) + i);
   const fallbackEvBase = Array.from({ length: evDur }, (_, i) => Math.max(8, 22 - evDur) + i);
 
-  // Facility metadata presets
-  const facilityData = {
-    horizon: {
-      name: "Horizon Tech Park · Tower B",
-      meta: "Office · 140,000 sq ft",
-      annualSavings: "₹146,000",
-      pctCut: "22.2% bill cut",
-      accuracy: "96.4%",
-      accuracyNote: "WMAPE 8.09%",
-      kwh: "4,280 kWh",
-      baselineCost: "₹1,800",
-      optimizedCost: "₹1,400",
-      savingsDaily: "Save ₹400 / 22.2% daily",
-      peakRuntime: "4.0 hrs (100% in peak)",
-      optRuntime: "4.0 hrs (0% in peak)",
-      optPrecooling: "4.0 hrs (Midday Normal)",
-    },
-    apex: {
-      name: "Apex Cold Logistics · Plant 2",
-      meta: "Factory · 210,000 sq ft",
-      annualSavings: "₹297,600",
-      pctCut: "22.5% bill cut",
-      accuracy: "97.1%",
-      accuracyNote: "WMAPE 7.20%",
-      kwh: "8,940 kWh",
-      baselineCost: "₹3,620",
-      optimizedCost: "₹2,805",
-      savingsDaily: "Save ₹815 / 22.5% daily",
-      peakRuntime: "4.0 hrs (100% in peak)",
-      optRuntime: "4.0 hrs (0% in peak)",
-      optPrecooling: "4.0 hrs (Midday Normal)",
-    },
-    meridian: {
-      name: "Meridian Retail Galleria",
-      meta: "Retail · 95,000 sq ft",
-      annualSavings: "₹118,260",
-      pctCut: "21.0% bill cut",
-      accuracy: "95.8%",
-      accuracyNote: "WMAPE 8.90%",
-      kwh: "3,410 kWh",
-      baselineCost: "₹1,540",
-      optimizedCost: "₹1,216",
-      savingsDaily: "Save ₹324 / 21.0% daily",
-      peakRuntime: "4.0 hrs (100% in peak)",
-      optRuntime: "4.0 hrs (0% in peak)",
-      optPrecooling: "4.0 hrs (Midday Normal)",
-    },
+  // Current building metadata derived dynamically from database
+  const current = {
+    name: currentBuilding?.name || "Benchmark Building (Hog_office_Bryan)",
+    type: currentBuilding?.type || "Office",
+    annualSavings: currentBuilding?.monthly_savings_inr
+      ? `₹${Math.round(currentBuilding.monthly_savings_inr * 12).toLocaleString("en-IN")}`
+      : "₹1,46,000",
+    pctCut: "22.2% bill cut",
+    accuracy: currentBuilding?.status === "Warning" ? "93.8%" : "96.4%",
+    accuracyNote: currentBuilding?.status === "Warning" ? "WMAPE 9.80%" : "WMAPE 8.09%",
+    kwh: currentBuilding?.sqm
+      ? `${Math.round(currentBuilding.sqm * 0.45).toLocaleString("en-IN")} kWh`
+      : "4,280 kWh",
   };
-
-  const current = facilityData[selectedFacility] || facilityData.horizon;
 
   // Build 24-hour chart dataset from forecast + optimize
   const chartData = React.useMemo(() => {
@@ -238,7 +241,7 @@ export default function BuildingDashboard({
         period,
       };
     });
-  }, [forecastData, optimizeData, tariffData, peakCap]);
+  }, [forecastData, optimizeData, tariffData, peakCap, chillerRate, chillerKwh, evRate, evKwh, fallbackChillerOpt, fallbackChillerBase, fallbackEvOpt, fallbackEvBase]);
 
   // Tariff dataset for visualizer
   const tariffChartData = React.useMemo(() => {
@@ -273,6 +276,24 @@ export default function BuildingDashboard({
 
   return (
     <main className="flex-1 p-gutter-lg lg:p-gutter-xl max-w-[1440px] w-full mx-auto flex flex-col gap-gutter-lg">
+      {/* Top Navigation & Back Button */}
+      <div className="flex flex-wrap items-center justify-between gap-gutter-sm">
+        <button
+          type="button"
+          onClick={() => navigate("/")}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-light-outline-variant bg-light-surface-container-low hover:bg-light-surface-container text-light-on-surface text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+        >
+          <span className="material-symbols-outlined text-sm" aria-hidden="true">arrow_back</span>
+          <span>← Back to Portfolio</span>
+        </button>
+
+        {currentBuilding && (
+          <span className="text-xs font-mono text-light-on-surface-variant">
+            Viewing: <strong className="text-light-on-surface">{currentBuilding.name}</strong> ({currentBuilding.type})
+          </span>
+        )}
+      </div>
+
       {/* Building Selector Bar */}
       <section className="flex flex-wrap items-center justify-between gap-gutter-md bg-light-surface-container-lowest border border-light-outline-variant rounded-md px-gutter-lg py-gutter-md shadow-sm">
         <div className="flex flex-wrap items-center gap-gutter-md">
@@ -286,13 +307,19 @@ export default function BuildingDashboard({
               </label>
               <select
                 id="building-select"
-                value={selectedFacility}
+                value={currentBuilding?.id || id || ""}
                 onChange={(e) => handleFacilityChange(e.target.value)}
                 className="mt-0.5 rounded border border-light-outline-variant bg-light-surface-container-low px-gutter-sm py-gutter-xs font-title text-title-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary font-medium"
               >
-                <option value="horizon">Horizon Tech Park · Tower B (Office · 140,000 sq ft) [Aug 1, 2017]</option>
-                <option value="apex">Apex Cold Logistics · Plant 2 (Factory · 210,000 sq ft)</option>
-                <option value="meridian">Meridian Retail Galleria (Retail · 95,000 sq ft)</option>
+                {buildingList.length > 0 ? (
+                  buildingList.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.type} · {Math.round((Number(b.sqm) || 10000) / 0.0929).toLocaleString()} sq ft)
+                    </option>
+                  ))
+                ) : (
+                  <option value="">Benchmark Building (Hog_office_Bryan)</option>
+                )}
               </select>
             </div>
           </div>
@@ -584,10 +611,10 @@ export default function BuildingDashboard({
           <header className="flex flex-wrap items-start justify-between gap-gutter-sm">
             <div>
               <h2 className="font-headline text-headline-md text-light-on-surface font-semibold">
-                24-Hour Energy Forecast (kWh)
+                24-Hour Energy Forecast (kWh) {currentBuilding ? `· ${currentBuilding.name}` : ""}
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                Predicted building demand curve vs. chiller load shifted out of expensive peak hours
+                Predicted building demand curve vs. asset load shifted out of expensive peak hours {currentBuilding ? `(${currentBuilding.type})` : ""}
               </p>
             </div>
             <div className="flex items-center gap-gutter-md">

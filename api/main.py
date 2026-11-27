@@ -21,10 +21,22 @@ from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from api.database import (
+    create_building,
+    delete_building,
+    get_all_buildings,
+    get_building_by_id,
+    get_portfolio_summary,
+    init_db,
+    update_building,
+)
 from api.optimizer import solve_schedule
 from api.weather import get_hourly_weather
 from api.schemas import (
+    BuildingCreate,
     BuildingMetadata,
+    BuildingResponse,
+    BuildingUpdate,
     ForecastResponse,
     ForecastSummary,
     HealthResponse,
@@ -34,6 +46,7 @@ from api.schemas import (
     OptimizeResponse,
     PeriodDetail,
     PortfolioResponse,
+    PortfolioSummary,
     PredictUnseenRequest,
     PredictUnseenResponse,
     TariffResponse,
@@ -98,8 +111,9 @@ def load_application_artifacts(app_instance: FastAPI) -> None:
 
 @app.on_event("startup")
 def startup_event() -> None:
-    """FastAPI startup lifecycle hook to pre-load artifacts."""
+    """FastAPI startup lifecycle hook to pre-load artifacts and initialize database."""
     load_application_artifacts(app)
+    init_db()
 
 
 def get_day_forecast(target_date: str) -> Dict[str, Any]:
@@ -539,3 +553,110 @@ def predict_unseen_building(request: PredictUnseenRequest) -> Any:
         summary=summary,
         optimization=optimization,
     )
+
+
+# =============================================================================
+# Multi-Building SaaS Platform Endpoints (CRUD & Portfolio Summary)
+# =============================================================================
+
+@app.get(
+    "/api/portfolio/summary",
+    response_model=PortfolioSummary,
+    tags=["Multi-Building Platform"],
+    summary="Get aggregated portfolio summary metrics",
+)
+def get_portfolio_summary_endpoint() -> PortfolioSummary:
+    """Return aggregated portfolio metrics: total savings, total energy shifted, and building count."""
+    return PortfolioSummary(**get_portfolio_summary())
+
+
+@app.get(
+    "/api/buildings",
+    response_model=List[BuildingResponse],
+    tags=["Multi-Building Platform"],
+    summary="List all portfolio buildings",
+)
+def list_buildings() -> List[BuildingResponse]:
+    """Retrieve all buildings stored in the platform database."""
+    rows = get_all_buildings()
+    return [BuildingResponse(**row) for row in rows]
+
+
+@app.post(
+    "/api/buildings",
+    response_model=BuildingResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Multi-Building Platform"],
+    summary="Create a new building in the portfolio",
+)
+def create_building_endpoint(building: BuildingCreate) -> BuildingResponse:
+    """Register a new building with name, space type, square meters, status, and savings."""
+    new_record = create_building(
+        name=building.name,
+        b_type=building.type,
+        sqm=building.sqm,
+        status=building.status or "Optimized",
+        monthly_savings_inr=building.monthly_savings_inr or 0.0,
+        energy_shifted_kwh=building.energy_shifted_kwh or 0.0,
+    )
+    return BuildingResponse(**new_record)
+
+
+@app.get(
+    "/api/buildings/{building_id}",
+    response_model=BuildingResponse,
+    tags=["Multi-Building Platform"],
+    summary="Retrieve details for a single building",
+)
+def get_single_building(building_id: int) -> BuildingResponse:
+    """Fetch a building by its primary key ID."""
+    record = get_building_by_id(building_id)
+    if not record:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Building with id {building_id} not found",
+        )
+    return BuildingResponse(**record)
+
+
+@app.put(
+    "/api/buildings/{building_id}",
+    response_model=BuildingResponse,
+    tags=["Multi-Building Platform"],
+    summary="Update an existing building's details",
+)
+def update_building_endpoint(
+    building_id: int, building: BuildingUpdate
+) -> BuildingResponse:
+    """Update building attributes (name, type, sqm, status, savings)."""
+    updated = update_building(building_id, **building.model_dump(exclude_unset=True))
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Building with id {building_id} not found",
+        )
+    return BuildingResponse(**updated)
+
+
+@app.delete(
+    "/api/buildings/{building_id}",
+    tags=["Multi-Building Platform"],
+    summary="Delete a building from the portfolio",
+)
+def delete_building_endpoint(building_id: int) -> Dict[str, Any]:
+    """Delete a building by ID and return confirmation."""
+    success = delete_building(building_id)
+    if not success:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Building with id {building_id} not found",
+        )
+    return {"status": "deleted", "id": building_id}
+
+# Trigger reloader
+
+
+
+
+
+

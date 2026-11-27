@@ -224,3 +224,47 @@ class MetadataOptionsResponse(BaseModel):
     default_sqm: float
     default_floors: int
 
+
+# =============================================================================
+# Multi-Building SaaS Platform Schemas
+# =============================================================================
+
+class BuildingCreate(BaseModel):
+    """Payload to register a new building in the portfolio."""
+    name: str = Field(..., min_length=1, max_length=200, description="Building name")
+    type: str = Field(..., min_length=1, max_length=100, description="Building type (e.g. Office, Retail, Healthcare)")
+    sqm: int = Field(..., gt=0, description="Conditioned area in square meters")
+    status: Optional[str] = Field("Optimized", description="Building operational status (e.g. Optimized, Warning, Baseline)")
+    monthly_savings_inr: Optional[float] = Field(0.0, description="Estimated or historical monthly savings in INR")
+    energy_shifted_kwh: Optional[float] = Field(0.0, description="Estimated monthly peak energy shifted in kWh")
+
+
+class BuildingUpdate(BaseModel):
+    """Payload to update an existing building."""
+    name: Optional[str] = Field(None, min_length=1, max_length=200)
+    type: Optional[str] = Field(None, min_length=1, max_length=100)
+    sqm: Optional[int] = Field(None, gt=0)
+    status: Optional[str] = None
+    monthly_savings_inr: Optional[float] = None
+    energy_shifted_kwh: Optional[float] = None
+
+
+class BuildingResponse(BaseModel):
+    """Public representation of a building record."""
+    id: int
+    name: str
+    type: str
+    sqm: int
+    status: str
+    monthly_savings_inr: float
+    energy_shifted_kwh: float
+    created_at: Optional[str] = None
+
+
+class PortfolioSummary(BaseModel):
+    """Aggregated multi-building portfolio KPIs."""
+    total_savings_inr: float
+    total_energy_shifted_kwh: float
+    buildings_count: int
+
+
