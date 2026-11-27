@@ -366,9 +366,9 @@ export default function BuildingDashboard({
                   type="number"
                   value={chillerKwh}
                   onChange={(e) => setChillerKwh(Number(e.target.value))}
-                  min="50"
-                  max="1000"
-                  step="10"
+                  min="1"
+                  max="5000"
+                  step="any"
                   className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
                 />
               </label>
@@ -378,9 +378,9 @@ export default function BuildingDashboard({
                   type="number"
                   value={chillerRate}
                   onChange={(e) => setChillerRate(Number(e.target.value))}
-                  min="10"
-                  max="200"
-                  step="5"
+                  min="1"
+                  max="1000"
+                  step="any"
                   className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
                 />
               </label>
@@ -422,9 +422,9 @@ export default function BuildingDashboard({
                   type="number"
                   value={evKwh}
                   onChange={(e) => setEvKwh(Number(e.target.value))}
-                  min="25"
-                  max="500"
-                  step="5"
+                  min="1"
+                  max="5000"
+                  step="any"
                   className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
                 />
               </label>
@@ -434,9 +434,9 @@ export default function BuildingDashboard({
                   type="number"
                   value={evRate}
                   onChange={(e) => setEvRate(Number(e.target.value))}
-                  min="5"
-                  max="100"
-                  step="5"
+                  min="1"
+                  max="1000"
+                  step="any"
                   className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
                 />
               </label>
@@ -477,9 +477,9 @@ export default function BuildingDashboard({
                 type="number"
                 value={peakCap}
                 onChange={(e) => setPeakCap(Number(e.target.value))}
-                min="500"
-                max="2000"
-                step="25"
+                min="100"
+                max="5000"
+                step="any"
                 className="rounded border border-light-outline-variant p-1.5 text-xs font-mono bg-white"
               />
             </label>
@@ -566,8 +566,8 @@ export default function BuildingDashboard({
           </header>
           <div className="flex flex-wrap items-baseline gap-gutter-sm">
             <span className="font-display text-display-lg-mobile lg:text-display-lg text-light-on-surface tabular-nums font-bold">
-              {forecastData?.summary?.total_kwh
-                ? `${Math.round(forecastData.summary.total_kwh).toLocaleString("en-IN")} kWh`
+              {(forecastData?.summary?.total_kwh ?? forecastData?.summary?.total)
+                ? `${Math.round(forecastData.summary.total_kwh ?? forecastData.summary.total).toLocaleString("en-IN")} kWh`
                 : current.kwh}
             </span>
             <span className="font-mono text-mono-sm text-light-primary bg-success-container px-gutter-sm py-gutter-xs rounded font-semibold">

@@ -77,12 +77,15 @@ def solve_schedule(
                 "error": "no valid schedule",
                 "reason": f"Asset '{a.get('name', 'Unknown')}' has invalid total_kwh ({t_kwh}) or max_rate_kw ({m_rate})"
             }
+        a_w_start = int(a.get("window_start") if a.get("window_start") is not None else window_start)
+        a_w_end = int(a.get("window_end") if a.get("window_end") is not None else window_end)
+        a_w_len = max(1, a_w_end - a_w_start + 1)
         dur = max(1, int(math.ceil(round(t_kwh / m_rate, 6))))
-        if dur > window_length:
+        if dur > a_w_len:
             return {
                 "status": "INFEASIBLE",
                 "error": "no valid schedule",
-                "reason": f"Asset '{a.get('name')}' duration ({dur}h) exceeds operating window length ({window_length}h)"
+                "reason": f"Asset '{a.get('name')}' duration ({dur}h) exceeds operating window length ({a_w_len}h)"
             }
 
     # Initialize CBC Mixed-Integer Programming Solver
@@ -104,11 +107,15 @@ def solve_schedule(
     start = {}
 
     durations = []
+    asset_windows = []
     for i, a in enumerate(assets):
         t_kwh = float(a["total_kwh"])
         m_rate = float(a.get("max_rate_kw") if a.get("max_rate_kw") is not None else a.get("max_rate", 50.0))
+        a_w_start = int(a.get("window_start") if a.get("window_start") is not None else window_start)
+        a_w_end = int(a.get("window_end") if a.get("window_end") is not None else window_end)
         dur = max(1, int(math.ceil(round(t_kwh / m_rate, 6))))
         durations.append(dur)
+        asset_windows.append((a_w_start, a_w_end))
 
         x[i] = {h: solver.BoolVar(f"x_{i}_{h}") for h in range(24)}
         kwh[i] = {h: solver.NumVar(0.0, m_rate, f"kwh_{i}_{h}") for h in range(24)}
@@ -122,7 +129,7 @@ def solve_schedule(
 
         # Constraint 3: Operational window and asset power rating
         for h in range(24):
-            if h < window_start or h > window_end:
+            if h < a_w_start or h > a_w_end:
                 solver.Add(x[i][h] == 0)
                 solver.Add(kwh[i][h] == 0.0)
             else:
@@ -177,7 +184,8 @@ def solve_schedule(
         worst_hours: List[int] = []
         nominal_hourly_kwh = t_kwh / dur
 
-        for start_h in range(window_start, window_end - dur + 2):
+        a_w_start, a_w_end = asset_windows[i]
+        for start_h in range(a_w_start, a_w_end - dur + 2):
             block = list(range(start_h, start_h + dur))
             cost = sum(nominal_hourly_kwh * rates_dict[h] for h in block)
             if cost >= worst_cost:

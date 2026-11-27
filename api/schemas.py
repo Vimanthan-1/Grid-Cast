@@ -34,6 +34,13 @@ class ForecastSummary(BaseModel):
     max: float = Field(..., description="Maximum hourly predicted load in kWh")
     mean: float = Field(..., description="Mean hourly predicted load in kWh")
     total: float = Field(..., description="Total 24-hour forecasted consumption in kWh")
+    total_kwh: Optional[float] = Field(None, description="Total 24-hour forecasted consumption in kWh")
+
+    @model_validator(mode="after")
+    def populate_total_kwh(self) -> "ForecastSummary":
+        if self.total_kwh is None:
+            self.total_kwh = self.total
+        return self
 
 
 class ForecastResponse(BaseModel):
@@ -50,6 +57,8 @@ class ShiftableAsset(BaseModel):
     total_kwh: float = Field(..., description="Total energy requirement in kWh")
     max_rate_kw: float = Field(default=None, description="Maximum power rate in kW")
     max_rate: Optional[float] = Field(default=None, description="Legacy alias for max_rate_kw")
+    window_start: Optional[int] = Field(default=None, ge=0, le=23, description="Optional asset-specific start hour")
+    window_end: Optional[int] = Field(default=None, ge=0, le=23, description="Optional asset-specific end hour")
 
     @model_validator(mode="before")
     @classmethod
