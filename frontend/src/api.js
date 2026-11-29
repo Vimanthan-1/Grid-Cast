@@ -10,7 +10,7 @@ const CANDIDATE_BASES = envApiUrl
   ? [envApiUrl]
   : isDev
   ? ["http://127.0.0.1:8000", "http://localhost:8000", ""]
-  : ["", "http://127.0.0.1:8000", "http://localhost:8000"];
+  : ["https://grid-cast.onrender.com", "", "http://127.0.0.1:8000", "http://localhost:8000"];
 
 async function request(path, options = {}) {
   let lastError = null;
