@@ -31,8 +31,7 @@ export default function Header({ activeTab, setActiveTab, healthStatus }) {
 
   return (
     <header
-      className="sticky-top-header sticky top-0 z-40 bg-light-surface/95 backdrop-blur-md border-b border-light-outline-variant px-gutter-lg lg:px-gutter-xl py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md shadow-xs transition-shadow duration-150"
-      style={{ position: "sticky", top: 0, zIndex: 40 }}
+      className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-light-outline-variant px-gutter-lg lg:px-gutter-xl py-gutter-md flex flex-wrap items-center justify-between gap-gutter-md shadow-xs transition-shadow duration-150 shrink-0"
     >
       <div className="flex flex-col">
         <h1 className="font-headline text-headline-md text-light-on-surface font-semibold">
@@ -44,22 +43,6 @@ export default function Header({ activeTab, setActiveTab, healthStatus }) {
       </div>
 
       <div className="flex items-center gap-gutter-sm">
-        {/* Status indicator */}
-        <span
-          role="status"
-          className={`inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full font-label text-label-md border ${
-            isConnected
-              ? "bg-success-container text-on-success-container border-emerald-200"
-              : "bg-red-50 text-red-700 border-red-200"
-          }`}
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${isConnected ? "bg-success animate-pulse" : "bg-red-600"}`}
-            aria-hidden="true"
-          />
-          <span>{isConnected ? "Live ToU Sync · 24h" : "API Offline · Check Port 8000"}</span>
-        </span>
-
         {/* Quick Action Button */}
         {!isUnseen ? (
           <button

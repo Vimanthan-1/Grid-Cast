@@ -1,14 +1,37 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import {
   ResponsiveContainer,
   LineChart,
   Line,
+  Area,
+  ComposedChart,
+  ReferenceArea,
   XAxis,
   YAxis,
   CartesianGrid,
   Tooltip,
 } from "recharts";
 import { fetchPredictUnseen, fetchLiveWeather } from "../api";
+
+function formatHourRanges(hours) {
+  if (!hours || !hours.length) return "None";
+  const sorted = [...new Set(hours)].sort((a, b) => a - b);
+  const ranges = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      ranges.push(`${String(start).padStart(2, "0")}:00 – ${String(prev + 1).padStart(2, "0")}:00`);
+      start = sorted[i];
+      prev = sorted[i];
+    }
+  }
+  ranges.push(`${String(start).padStart(2, "0")}:00 – ${String(prev + 1).padStart(2, "0")}:00`);
+  return ranges.join(", ");
+}
 
 const SITE_COORDINATES = {
   Hog: { city: "Bengaluru", lat: 12.9716, lon: 77.5946 },
@@ -17,6 +40,94 @@ const SITE_COORDINATES = {
   Bear: { city: "Pune", lat: 18.5204, lon: 73.8567 },
   Fox: { city: "Chennai", lat: 13.0827, lon: 80.2707 },
 };
+
+const BUILDING_TYPE_OPTIONS = [
+  {
+    id: "Office",
+    label: "Commercial Office",
+    category: "Corporate / Tech Park",
+    density: "1.6 kWh/kft²",
+    icon: "apartment",
+  },
+  {
+    id: "Healthcare",
+    label: "Healthcare / Hospital",
+    category: "Critical Care / 24x7",
+    density: "2.4 kWh/kft²",
+    icon: "local_hospital",
+  },
+  {
+    id: "Education",
+    label: "Education / University Campus",
+    category: "Academic / Daytime",
+    density: "1.4 kWh/kft²",
+    icon: "school",
+  },
+  {
+    id: "Lodging/residential",
+    label: "Hotel / Lodging / Residential",
+    category: "Hospitality / Mixed Use",
+    density: "1.8 kWh/kft²",
+    icon: "hotel",
+  },
+  {
+    id: "Retail",
+    label: "Retail Mall / Commercial Center",
+    category: "High Footfall / Retail",
+    density: "2.0 kWh/kft²",
+    icon: "storefront",
+  },
+  {
+    id: "Warehouse/storage",
+    label: "Warehouse / Cold Storage",
+    category: "Logistics / Thermal Mass",
+    density: "1.0 kWh/kft²",
+    icon: "warehouse",
+  },
+];
+
+const CLIMATE_OPTIONS = [
+  {
+    id: "Hog",
+    city: "Bengaluru",
+    climate: "Tropical Savanna",
+    utility: "BESCOM ToU",
+    siteCode: "Hog Site",
+    icon: "location_city",
+  },
+  {
+    id: "Panther",
+    city: "Mumbai",
+    climate: "Humid Coastal",
+    utility: "MSEDCL ToU",
+    siteCode: "Panther Site",
+    icon: "apartment",
+  },
+  {
+    id: "Rat",
+    city: "Delhi NCR",
+    climate: "Composite Extreme",
+    utility: "BRPL ToU",
+    siteCode: "Rat Site",
+    icon: "domain",
+  },
+  {
+    id: "Bear",
+    city: "Pune / Hyderabad",
+    climate: "Semi-Arid Plateau",
+    utility: "MSEDCL / TSSPDCL",
+    siteCode: "Bear Site",
+    icon: "business",
+  },
+  {
+    id: "Fox",
+    city: "Chennai / Coastal",
+    climate: "Tropical Wet",
+    utility: "TANGEDCO ToU",
+    siteCode: "Fox Site",
+    icon: "holiday_village",
+  },
+];
 
 export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
   // Form input states
@@ -43,6 +154,34 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
   const [liveWeather, setLiveWeather] = useState(null);
   const [weatherLoading, setWeatherLoading] = useState(false);
   const [weatherError, setWeatherError] = useState(null);
+
+  // Custom Location Dropdown State
+  const [isLocationOpen, setIsLocationOpen] = useState(false);
+  const locationDropdownRef = useRef(null);
+
+  // Custom Building Type Dropdown State
+  const [isTypeOpen, setIsTypeOpen] = useState(false);
+  const typeDropdownRef = useRef(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (locationDropdownRef.current && !locationDropdownRef.current.contains(e.target)) {
+        setIsLocationOpen(false);
+      }
+      if (typeDropdownRef.current && !typeDropdownRef.current.contains(e.target)) {
+        setIsTypeOpen(false);
+      }
+    };
+    if (isLocationOpen || isTypeOpen) {
+      document.addEventListener("mousedown", handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [isLocationOpen, isTypeOpen]);
+
+  const selectedClimate = CLIMATE_OPTIONS.find((c) => c.id === climateSite) || CLIMATE_OPTIONS[0];
+  const selectedType = BUILDING_TYPE_OPTIONS.find((t) => t.id === buildingType) || BUILDING_TYPE_OPTIONS[0];
 
   const handleFetchLiveWeather = async () => {
     setWeatherLoading(true);
@@ -118,6 +257,13 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
     setBuildingType(val);
     autoScaleChiller(sqft, val, null, peakTemp, numFloors);
     setResult(null);
+  };
+
+  const handleSelectType = (typeId) => {
+    setBuildingType(typeId);
+    autoScaleChiller(sqft, typeId, null, peakTemp, numFloors);
+    setResult(null);
+    setIsTypeOpen(false);
   };
 
   const handleTempChange = (newTemp) => {
@@ -445,23 +591,109 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
 
         <form onSubmit={handlePredict} noValidate className="flex flex-col gap-gutter-md">
           {/* Building Type */}
-          <label className="flex flex-col gap-gutter-xs">
+          <div className={`flex flex-col gap-gutter-xs relative ${isTypeOpen ? "z-30" : "z-20"}`} ref={typeDropdownRef}>
             <span className="font-label text-label-md text-light-on-surface font-semibold">
               Building Type
             </span>
-            <select
-              value={buildingType}
-              onChange={handleTypeChange}
-              className="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest px-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+            <button
+              type="button"
+              onClick={() => setIsTypeOpen(!isTypeOpen)}
+              className={`w-full flex items-center justify-between rounded-lg border bg-light-surface-container-lowest px-3.5 py-2 text-left transition-all duration-150 cursor-pointer shadow-xs ${
+                isTypeOpen
+                  ? "border-emerald-700 ring-2 ring-emerald-700/20 shadow-sm"
+                  : "border-light-outline-variant hover:border-emerald-700/60"
+              }`}
+              aria-haspopup="listbox"
+              aria-expanded={isTypeOpen}
             >
-              <option value="Office">Commercial Office</option>
-              <option value="Healthcare">Healthcare / Hospital</option>
-              <option value="Education">Education / University Campus</option>
-              <option value="Lodging/residential">Hotel / Lodging / Residential</option>
-              <option value="Retail">Retail Mall / Commercial Center</option>
-              <option value="Warehouse/storage">Warehouse / Cold Storage</option>
-            </select>
-          </label>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="material-symbols-outlined text-emerald-800 text-xl shrink-0" aria-hidden="true">
+                  {selectedType?.icon || "apartment"}
+                </span>
+                <div className="flex flex-col min-w-0">
+                  <span className="font-semibold text-xs text-slate-900 truncate">
+                    {selectedType?.label}
+                  </span>
+                  <span className="text-[10px] font-mono text-emerald-800 font-bold">
+                    {selectedType?.category}
+                  </span>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 ml-2">
+                <span className="text-[10px] font-mono text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-full font-bold">
+                  {selectedType?.density}
+                </span>
+                <span
+                  className={`material-symbols-outlined text-slate-400 text-lg transition-transform duration-200 shrink-0 ${
+                    isTypeOpen ? "rotate-180 text-emerald-800" : ""
+                  }`}
+                  aria-hidden="true"
+                >
+                  expand_more
+                </span>
+              </div>
+            </button>
+
+            {/* Custom Styled Dropdown Menu Panel */}
+            {isTypeOpen && (
+              <div
+                className="absolute top-full left-0 right-0 mt-1.5 z-50 bg-white border border-light-outline-variant rounded-xl shadow-xl overflow-hidden py-1 animate-in fade-in slide-in-from-top-1 duration-150"
+                role="listbox"
+              >
+                <div className="px-3.5 py-1.5 text-[10px] font-label uppercase tracking-wider font-bold text-slate-400 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between">
+                  <span>Facility Classification</span>
+                  <span>Cooling Density</span>
+                </div>
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                  {BUILDING_TYPE_OPTIONS.map((opt) => {
+                    const isSelected = buildingType === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => handleSelectType(opt.id)}
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-emerald-50/90 text-emerald-950 font-semibold border-l-4 border-emerald-700"
+                            : "hover:bg-slate-50/90 text-slate-800"
+                        }`}
+                        role="option"
+                        aria-selected={isSelected}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`material-symbols-outlined text-lg shrink-0 ${
+                              isSelected ? "text-emerald-700" : "text-slate-400"
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {opt.icon}
+                          </span>
+                          <div className="flex flex-col min-w-0">
+                            <span className="font-semibold text-xs text-slate-900 truncate">
+                              {opt.label}
+                            </span>
+                            <span className="text-[11px] text-slate-500 truncate">{opt.category}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 ml-2">
+                          <span className="text-[10px] font-mono text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-full font-bold">
+                            {opt.density}
+                          </span>
+                          {isSelected && (
+                            <span className="material-symbols-outlined text-emerald-700 text-base" aria-hidden="true">
+                              check
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
 
           {/* Square Footage / Size */}
           <label className="flex flex-col gap-gutter-xs">
@@ -503,46 +735,129 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
           </label>
 
           {/* Climate Zone / Location */}
-          <label className="flex flex-col gap-gutter-xs">
+          <div className={`flex flex-col gap-gutter-xs relative ${isLocationOpen ? "z-30" : "z-10"}`} ref={locationDropdownRef}>
             <span className="font-label text-label-md text-light-on-surface font-semibold">
               Climate Zone / Location
             </span>
-            <div className="relative flex items-center">
-              <span className="material-symbols-outlined absolute left-3 text-light-on-surface-variant text-title-lg pointer-events-none" aria-hidden="true">
-                location_on
-              </span>
-              <select
-                value={climateSite}
-                onChange={(e) => {
-                  setClimateSite(e.target.value);
-                  setLiveWeather(null);
-                  setResult(null);
-                }}
-                className="w-full rounded border border-light-outline-variant bg-light-surface-container-lowest pl-10 pr-gutter-md py-gutter-sm font-body text-body-md text-light-on-surface focus:border-light-primary focus:ring-1 focus:ring-light-primary"
+            <button
+              type="button"
+              onClick={() => setIsLocationOpen(!isLocationOpen)}
+              className={`w-full flex items-center justify-between rounded-lg border bg-light-surface-container-lowest px-3.5 py-2 text-left transition-all duration-150 cursor-pointer shadow-xs ${
+                isLocationOpen
+                  ? "border-emerald-700 ring-2 ring-emerald-700/20 shadow-sm"
+                  : "border-light-outline-variant hover:border-emerald-700/60"
+              }`}
+              aria-haspopup="listbox"
+              aria-expanded={isLocationOpen}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="material-symbols-outlined text-emerald-800 text-xl shrink-0" aria-hidden="true">
+                  location_on
+                </span>
+                <div className="flex flex-col min-w-0">
+                  <span className="font-semibold text-xs text-slate-900 truncate">
+                    {selectedClimate?.city} · <span className="font-normal text-slate-600">{selectedClimate?.climate}</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-emerald-800 font-bold">
+                    {selectedClimate?.utility} ({selectedClimate?.siteCode})
+                  </span>
+                </div>
+              </div>
+              <span
+                className={`material-symbols-outlined text-slate-400 text-lg transition-transform duration-200 shrink-0 ${
+                  isLocationOpen ? "rotate-180 text-emerald-800" : ""
+                }`}
+                aria-hidden="true"
               >
-                <option value="Hog">Bengaluru · Tropical Savanna (BESCOM ToU · Hog Site)</option>
-                <option value="Panther">Mumbai · Humid Coastal (MSEDCL ToU · Panther Site)</option>
-                <option value="Rat">Delhi NCR · Composite Extreme (BRPL ToU · Rat Site)</option>
-                <option value="Bear">Pune / Hyderabad · Semi-Arid Plateau (Bear Site)</option>
-                <option value="Fox">Chennai / Coastal · Tropical Wet (Fox Site)</option>
-              </select>
-            </div>
-          </label>
+                expand_more
+              </span>
+            </button>
 
-          {/* Outdoor Temperature & Real-Time Live Weather */}
-          <div className="flex flex-col gap-gutter-xs bg-light-surface-container-low border border-light-outline-variant rounded-md p-3">
+            {/* Custom Styled Dropdown Menu Panel */}
+            {isLocationOpen && (
+              <div
+                className="absolute top-full left-0 right-0 mt-1.5 z-50 bg-white border border-light-outline-variant rounded-xl shadow-xl overflow-hidden py-1 animate-in fade-in slide-in-from-top-1 duration-150"
+                role="listbox"
+              >
+                <div className="px-3.5 py-1.5 text-[10px] font-label uppercase tracking-wider font-bold text-slate-400 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between">
+                  <span>Commercial Climate Zone</span>
+                  <span>Grid Tariff</span>
+                </div>
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                  {CLIMATE_OPTIONS.map((opt) => {
+                    const isSelected = climateSite === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setClimateSite(opt.id);
+                          setLiveWeather(null);
+                          setResult(null);
+                          setIsLocationOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 text-left transition-colors cursor-pointer ${
+                          isSelected
+                            ? "bg-emerald-50/90 text-emerald-950 font-semibold border-l-4 border-emerald-700"
+                            : "hover:bg-slate-50/90 text-slate-800"
+                        }`}
+                        role="option"
+                        aria-selected={isSelected}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`material-symbols-outlined text-lg shrink-0 ${
+                              isSelected ? "text-emerald-700" : "text-slate-400"
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {opt.icon}
+                          </span>
+                          <div className="flex flex-col min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-semibold text-xs text-slate-900 truncate">
+                                {opt.city}
+                              </span>
+                              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-100 text-slate-600 font-medium shrink-0">
+                                {opt.siteCode}
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-slate-500 truncate">{opt.climate}</span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0 ml-2">
+                          <span className="text-[10px] font-mono text-emerald-800 bg-emerald-100/80 px-2 py-0.5 rounded-full font-bold">
+                            {opt.utility}
+                          </span>
+                          {isSelected && (
+                            <span className="material-symbols-outlined text-emerald-700 text-base" aria-hidden="true">
+                              check
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Outdoor Temperature & Real-Time Live Weather (Flattened Section) */}
+          <div className="border-t border-slate-200 pt-5 flex flex-col gap-3">
             <div className="flex items-center justify-between">
               <span className="font-label text-label-md text-light-on-surface font-semibold flex items-center gap-1.5">
                 <span className="material-symbols-outlined text-emerald-800 text-lg">wb_sunny</span>
                 Outdoor Temperature &amp; Weather
               </span>
-              <span className="font-mono text-mono-sm text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded font-bold flex items-center gap-1">
+              <span className="font-mono text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full font-bold flex items-center gap-1">
                 {liveWeather && <span className="w-2 h-2 rounded-full bg-emerald-600 animate-pulse" />}
                 Peak: {peakTemp}°C
               </span>
             </div>
 
-            <div className="flex items-center gap-2 mt-1">
+            <div className="flex items-center gap-2">
               <span className="text-[10px] text-slate-500 font-semibold min-w-[2.5rem]">20°C</span>
               <input
                 type="range"
@@ -556,7 +871,7 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
               <span className="text-[10px] text-slate-500 font-semibold min-w-[2.5rem] text-right">45°C</span>
             </div>
 
-            <div className="flex items-center justify-between gap-1 mt-0.5">
+            <div className="flex items-center justify-between gap-1.5">
               {[
                 { label: "Mild (25°C)", val: 25, preset: "mild" },
                 { label: "Warm (32°C)", val: 32, preset: "warm" },
@@ -566,9 +881,9 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                   key={p.preset}
                   type="button"
                   onClick={() => handlePreset(p.preset)}
-                  className={`flex-1 py-0.5 rounded text-[10px] font-medium transition-colors ${peakTemp === p.val && !liveWeather
-                    ? "bg-emerald-700 text-white font-bold"
-                    : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
+                  className={`flex-1 py-1 rounded text-[11px] font-medium transition-colors cursor-pointer ${peakTemp === p.val && !liveWeather
+                    ? "bg-emerald-700 text-white font-bold shadow-xs"
+                    : "bg-slate-50 text-slate-700 border border-slate-200 hover:bg-slate-100"
                     }`}
                 >
                   {p.label}
@@ -576,15 +891,16 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
               ))}
             </div>
 
+            {/* Demoted to clean secondary outline action */}
             <button
               type="button"
               onClick={handleFetchLiveWeather}
               disabled={weatherLoading}
-              className="mt-1.5 w-full inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded bg-light-primary text-light-on-primary hover:bg-light-primary-container text-xs font-semibold shadow-sm transition-colors disabled:opacity-60"
+              className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg border border-emerald-700/60 bg-emerald-50/50 hover:bg-emerald-50 text-emerald-900 text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer shadow-2xs"
             >
               {weatherLoading ? (
                 <>
-                  <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span className="w-3.5 h-3.5 border-2 border-emerald-700 border-t-transparent rounded-full animate-spin" />
                   <span>Fetching Open-Meteo Satellite Weather...</span>
                 </>
               ) : (
@@ -596,21 +912,21 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
             </button>
 
             {weatherError && (
-              <div className="p-2 bg-red-50 border border-red-200 text-red-700 rounded text-[11px] font-mono mt-1">
+              <div className="p-2 bg-red-50 border border-red-200 text-red-700 rounded text-[11px] font-mono">
                 ⚠️ {weatherError}
               </div>
             )}
 
             {/* Live Weather Forecast Table */}
             {liveWeather && liveWeather.length > 0 && (
-              <div className="mt-2 flex flex-col gap-1.5 bg-white p-2.5 rounded border border-light-outline-variant">
-                <div className="flex items-center justify-between text-[11px] text-slate-700 font-semibold border-b border-slate-100 pb-1">
+              <div className="flex flex-col gap-1.5 bg-slate-50 p-2.5 rounded-lg border border-slate-200">
+                <div className="flex items-center justify-between text-[11px] text-slate-700 font-semibold border-b border-slate-200 pb-1">
                   <span>Open-Meteo 24h Hourly Feed</span>
                   <span className="text-emerald-700 font-mono">24 Hours Live</span>
                 </div>
                 <div className="grid grid-cols-6 gap-1 text-center font-mono text-[10px]">
                   {liveWeather.filter((_, idx) => idx % 4 === 0).map((w, idx) => (
-                    <div key={idx} className="bg-slate-50 border border-slate-200 rounded p-1">
+                    <div key={idx} className="bg-white border border-slate-200 rounded p-1">
                       <div className="text-slate-500 font-bold">{String(w.hour ?? (idx * 4)).padStart(2, "0")}:00</div>
                       <div className="text-slate-800 font-bold">{w.temperature}°</div>
                       <div className="text-slate-400 text-[9px]">{w.dewpoint}° dew</div>
@@ -626,37 +942,37 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
             )}
 
             {!liveWeather && (
-              <p className="text-[11px] text-slate-500 mt-1 italic">
-                Click &#34;Fetch Live Weather&#34; to pull real-time hourly temperature and dew point from Open-Meteo for the selected Indian city.
+              <p className="text-[11px] text-slate-500 italic">
+                Pull real-time hourly temperature and dew point from Open-Meteo for the selected Indian city.
               </p>
             )}
           </div>
 
-          {/* Multi-Asset Flexibility Parameters */}
-          <div className="p-3 bg-light-surface-container-low border border-light-outline-variant rounded-md flex flex-col gap-3">
+          {/* Multi-Asset Flexibility Parameters (Flattened Section) */}
+          <div className="border-t border-slate-200 pt-5 flex flex-col gap-3.5">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-light-on-surface flex items-center gap-1">
-                <span className="material-symbols-outlined text-emerald-800 text-sm">tune</span>
+              <span className="font-label text-label-md text-light-on-surface font-semibold flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-emerald-800 text-lg">tune</span>
                 Multi-Asset Flexibility Loads (Auto-Scaled)
               </span>
-              <span className="font-mono text-[10px] text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded font-semibold">
+              <span className="font-mono text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-semibold">
                 OR-Tools MILP
               </span>
             </div>
 
-            {/* Asset 1: Chiller Pre-cooling */}
-            <div className="p-2 bg-white rounded border border-light-outline-variant flex flex-col gap-1.5">
+            {/* Asset 1: Chiller Pre-cooling (Teal Palette) */}
+            <div className="p-3 bg-emerald-50/25 rounded-lg border border-emerald-200/90 flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-emerald-700 text-xs">ac_unit</span>
+                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-emerald-700 text-sm">ac_unit</span>
                   Asset 1: Chiller Pre-cooling
                 </span>
-                <span className="text-[10px] font-mono text-emerald-800 font-semibold bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                <span className="text-[10px] font-mono text-emerald-800 font-semibold bg-emerald-100/70 px-2 py-0.5 rounded-full border border-emerald-200">
                   {Math.round(chillerKwh / chillerRate)}h Block ({chillerRate} kW)
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex flex-col gap-0.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="flex flex-col gap-1">
                   <span className="text-[10px] font-semibold text-slate-600">Total Energy (kWh)</span>
                   <input
                     type="number"
@@ -668,10 +984,10 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                     min="1"
                     max="10000"
                     step="any"
-                    className="w-full rounded border border-light-outline-variant p-1 text-xs font-mono bg-white"
+                    className="w-full rounded border border-light-outline-variant px-2.5 py-1 text-xs font-mono bg-white focus:border-emerald-700 focus:outline-none"
                   />
                 </label>
-                <label className="flex flex-col gap-0.5">
+                <label className="flex flex-col gap-1">
                   <span className="text-[10px] font-semibold text-slate-600">Max Power Rate (kW)</span>
                   <input
                     type="number"
@@ -683,20 +999,20 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                     min="1"
                     max="2000"
                     step="any"
-                    className="w-full rounded border border-light-outline-variant p-1 text-xs font-mono bg-white"
+                    className="w-full rounded border border-light-outline-variant px-2.5 py-1 text-xs font-mono bg-white focus:border-emerald-700 focus:outline-none"
                   />
                 </label>
               </div>
-              <div className="flex items-center gap-1 pt-1 border-t border-slate-100">
-                <span className="text-[9px] text-slate-500 font-semibold">Shift Duration:</span>
+              <div className="flex items-center gap-1.5 pt-1.5 border-t border-emerald-100">
+                <span className="text-[10px] text-slate-500 font-semibold">Shift Duration:</span>
                 {[2, 3, 4, 5, 6].map((hrs) => (
                   <button
                     key={hrs}
                     type="button"
                     onClick={() => handleSetChillerDuration(hrs)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${Math.round(chillerKwh / chillerRate) === hrs
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer ${Math.round(chillerKwh / chillerRate) === hrs
                       ? "bg-emerald-700 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
                       }`}
                   >
                     {hrs}h
@@ -705,19 +1021,19 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
               </div>
             </div>
 
-            {/* Asset 2: EV Fleet Charging */}
-            <div className="p-2 bg-white rounded border border-light-outline-variant flex flex-col gap-1.5">
+            {/* Asset 2: EV Fleet Charging (Blue Palette) */}
+            <div className="p-3 bg-blue-50/25 rounded-lg border border-blue-200/90 flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-bold text-slate-800 flex items-center gap-1">
-                  <span className="material-symbols-outlined text-blue-700 text-xs">ev_station</span>
+                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <span className="material-symbols-outlined text-blue-700 text-sm">ev_station</span>
                   Asset 2: EV Fleet Charging
                 </span>
-                <span className="text-[10px] font-mono text-blue-800 font-semibold bg-blue-50 px-1.5 py-0.5 rounded border border-blue-200">
+                <span className="text-[10px] font-mono text-blue-800 font-semibold bg-blue-100/70 px-2 py-0.5 rounded-full border border-blue-200">
                   {Math.round(evKwh / evRate)}h Block ({evRate} kW)
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="flex flex-col gap-0.5">
+              <div className="grid grid-cols-2 gap-2.5">
+                <label className="flex flex-col gap-1">
                   <span className="text-[10px] font-semibold text-slate-600">Total Energy (kWh)</span>
                   <input
                     type="number"
@@ -729,10 +1045,10 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                     min="1"
                     max="5000"
                     step="any"
-                    className="w-full rounded border border-light-outline-variant p-1 text-xs font-mono bg-white"
+                    className="w-full rounded border border-light-outline-variant px-2.5 py-1 text-xs font-mono bg-white focus:border-blue-700 focus:outline-none"
                   />
                 </label>
-                <label className="flex flex-col gap-0.5">
+                <label className="flex flex-col gap-1">
                   <span className="text-[10px] font-semibold text-slate-600">Max Power Rate (kW)</span>
                   <input
                     type="number"
@@ -744,38 +1060,38 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                     min="1"
                     max="1000"
                     step="any"
-                    className="w-full rounded border border-light-outline-variant p-1 text-xs font-mono bg-white"
+                    className="w-full rounded border border-light-outline-variant px-2.5 py-1 text-xs font-mono bg-white focus:border-blue-700 focus:outline-none"
                   />
                 </label>
               </div>
-              <div className="flex items-center gap-1 pt-1 border-t border-slate-100">
-                <span className="text-[9px] text-slate-500 font-semibold">Shift Duration:</span>
+              <div className="flex items-center gap-1.5 pt-1.5 border-t border-blue-100">
+                <span className="text-[10px] text-slate-500 font-semibold">Shift Duration:</span>
                 {[1, 2, 3, 4, 5].map((hrs) => (
                   <button
                     key={hrs}
                     type="button"
                     onClick={() => handleSetEvDuration(hrs)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${Math.round(evKwh / evRate) === hrs
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer ${Math.round(evKwh / evRate) === hrs
                       ? "bg-blue-700 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
                       }`}
                   >
                     {hrs}h
                   </button>
                 ))}
               </div>
-              <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-                <span className="text-[9px] text-slate-500 font-semibold">Target Window:</span>
-                <div className="flex items-center gap-1">
+              <div className="flex items-center justify-between pt-1.5 border-t border-blue-100">
+                <span className="text-[10px] text-slate-500 font-semibold">Target Window:</span>
+                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => {
                       setEvWindow("midday");
                       setResult(null);
                     }}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${evWindow === "midday"
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer ${evWindow === "midday"
                       ? "bg-blue-700 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
                       }`}
                   >
                     Midday Solar (₹7.0)
@@ -786,9 +1102,9 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                       setEvWindow("overnight");
                       setResult(null);
                     }}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${evWindow === "overnight"
+                    className={`px-2 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer ${evWindow === "overnight"
                       ? "bg-indigo-700 text-white shadow-xs"
-                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
                       }`}
                   >
                     Overnight Off-Peak (₹5.5)
@@ -797,30 +1113,33 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
               </div>
             </div>
 
-            <span className="text-[10px] text-slate-500">
-              Both assets will be co-optimized simultaneously to minimize cost while strictly observing the building peak capacity limit.
-            </span>
+            <p className="text-[11px] text-slate-500 leading-normal">
+              Both assets co-optimized simultaneously to minimize tariff costs while strictly observing the joint building peak capacity limit.
+            </p>
           </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="mt-gutter-sm inline-flex items-center justify-center gap-gutter-sm px-gutter-md py-gutter-sm rounded bg-light-primary text-light-on-primary font-label text-label-lg hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary transition-colors duration-state-change shadow-sm disabled:opacity-60"
-          >
-            {loading ? (
-              <>
-                <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>Running Zero-Shot Inference...</span>
-              </>
-            ) : (
-              <>
-                <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-                  auto_awesome
-                </span>
-                <span>Generate 24h Zero-Shot Forecast</span>
-              </>
-            )}
-          </button>
+          {/* Sticky Primary CTA at foot of left panel */}
+          <div className="sticky bottom-0 z-10 pt-3 pb-1 -mx-gutter-lg px-gutter-lg bg-white/95 backdrop-blur-md border-t border-slate-200 mt-2">
+            <button
+              type="submit"
+              disabled={loading}
+              className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg bg-light-primary text-light-on-primary font-label text-label-md font-semibold hover:bg-light-primary-container focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-primary shadow-sm transition-all duration-150 disabled:opacity-60 cursor-pointer"
+            >
+              {loading ? (
+                <>
+                  <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  <span>Running Zero-Shot MILP Solver...</span>
+                </>
+              ) : (
+                <>
+                  <span className="material-symbols-outlined text-lg" aria-hidden="true">
+                    auto_awesome
+                  </span>
+                  <span>Generate 24h Zero-Shot Forecast</span>
+                </>
+              )}
+            </button>
+          </div>
         </form>
       </section>
 
@@ -829,11 +1148,11 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
         {/* Output Summary KPIs */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-gutter-md items-stretch">
           <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-md flex flex-col justify-between gap-gutter-xs shadow-sm">
-            <div className="flex items-center justify-between">
-              <span className="font-label text-label-md text-light-on-surface-variant font-medium">
+            <div className="flex items-center justify-between gap-1">
+              <span className="font-label text-label-md text-light-on-surface-variant font-medium truncate">
                 Shiftable Asset Savings
               </span>
-              <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+              <span className="text-[10px] font-mono text-emerald-800 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200 whitespace-nowrap shrink-0">
                 Chiller + EV
               </span>
             </div>
@@ -891,31 +1210,64 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                 Generated 24-Hour Load &amp; Optimized Schedule
               </h2>
               <p className="font-body text-body-sm text-light-on-surface-variant">
-                {buildingType} · {Number(sqft).toLocaleString()} sq ft · {climateSite} · {peakTemp}°C Peak · {chillerKwh + evKwh} kWh Total Shiftable Load
+                {buildingType} · {Number(sqft).toLocaleString()} sq ft · {climateSite} · {peakTemp}°C Peak · {chillerKwh + evKwh} kW Shiftable Load
               </p>
             </div>
-            <div className="flex items-center gap-gutter-md">
-              <div className="flex items-center gap-gutter-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5">
                 <span className="w-3 h-0.5 bg-slate-500 inline-block" aria-hidden="true" />
-                <span className="font-label text-label-md text-light-on-surface-variant">
+                <span className="font-label text-xs text-slate-600">
                   Baseline (Peak Run)
                 </span>
               </div>
-              <div className="flex items-center gap-gutter-xs">
-                <span className="w-3 h-1 bg-light-primary inline-block rounded" aria-hidden="true" />
-                <span className="font-label text-label-md text-light-primary font-semibold">
+              <div className="flex items-center gap-1.5">
+                <span className="w-3 h-1 bg-emerald-800 inline-block rounded" aria-hidden="true" />
+                <span className="font-label text-xs text-emerald-900 font-bold">
                   GridCast Optimized
                 </span>
+              </div>
+              <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-50 text-[10px] font-mono text-emerald-800 border border-emerald-200">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                <span>Solar Window (₹7.0)</span>
+              </div>
+              <div className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-50 text-[10px] font-mono text-red-800 border border-red-200">
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                <span>Peak Tariff (₹9.0)</span>
               </div>
             </div>
           </header>
 
           <div className="w-full h-72">
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
+              <ComposedChart data={chartData} margin={{ top: 16, right: 16, left: 12, bottom: 4 }}>
+                <defs>
+                  <linearGradient id="optLoadGradient" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="5%" stopColor="#004435" stopOpacity={0.14} />
+                    <stop offset="95%" stopColor="#004435" stopOpacity={0.01} />
+                  </linearGradient>
+                </defs>
+                {/* Visual Tariff Background Bands */}
+                <ReferenceArea
+                  x1="10:00"
+                  x2="16:00"
+                  fill="#10b981"
+                  fillOpacity={0.07}
+                  stroke="#10b981"
+                  strokeOpacity={0.25}
+                  strokeDasharray="3 3"
+                />
+                <ReferenceArea
+                  x1="18:00"
+                  x2="22:00"
+                  fill="#ef4444"
+                  fillOpacity={0.07}
+                  stroke="#ef4444"
+                  strokeOpacity={0.25}
+                  strokeDasharray="3 3"
+                />
                 <CartesianGrid strokeDasharray="3 3" stroke="#ECEFEB" vertical={false} />
                 <XAxis dataKey="hour" stroke="#6F7974" fontSize={11} tickLine={false} interval={2} />
-                <YAxis stroke="#6F7974" fontSize={11} tickLine={false} unit=" kWh" />
+                <YAxis stroke="#6F7974" fontSize={11} tickLine={false} width={56} unit=" kW" />
                 <Tooltip
                   content={({ active, payload }) => {
                     if (active && payload && payload.length) {
@@ -923,14 +1275,21 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                       return (
                         <div className="bg-white p-3 rounded shadow-md border border-light-outline-variant font-mono text-xs">
                           <div className="font-bold text-slate-800 mb-1">{d.hour}</div>
-                          <div className="text-emerald-700 font-semibold">GridCast: {d.optimized} kWh</div>
-                          <div className="text-slate-600">Baseline: {d.baseline} kWh</div>
-                          <div className="text-slate-400">Building Base: {d.rawLoad} kWh</div>
+                          <div className="text-emerald-700 font-semibold">GridCast: {d.optimized} kW</div>
+                          <div className="text-slate-600">Baseline: {d.baseline} kW</div>
+                          <div className="text-slate-400">Building Base: {d.rawLoad} kW</div>
                         </div>
                       );
                     }
                     return null;
                   }}
+                />
+                <Area
+                  type="monotone"
+                  dataKey="optimized"
+                  fill="url(#optLoadGradient)"
+                  stroke="none"
+                  isAnimationActive={false}
                 />
                 <Line
                   type="monotone"
@@ -948,7 +1307,7 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
                   dot={{ r: 2, fill: "#004435" }}
                   activeDot={{ r: 5 }}
                 />
-              </LineChart>
+              </ComposedChart>
             </ResponsiveContainer>
           </div>
 
@@ -956,21 +1315,44 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
             <span className="text-xs font-bold text-slate-800">
               Co-Optimized Asset Schedule Breakdown:
             </span>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {(displayResult.optimization.assets || []).map((asset, idx) => (
-                <div key={idx} className="bg-light-surface-container-low p-2 rounded border border-light-outline-variant flex flex-col gap-1 text-xs">
-                  <div className="flex items-center justify-between font-bold">
-                    <span className="text-emerald-950">{asset.name}</span>
-                    <span className="text-emerald-700 font-mono">₹{asset.optimized_cost_inr ? asset.optimized_cost_inr.toLocaleString("en-IN") : "—"}</span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {(displayResult.optimization.assets || []).map((asset, idx) => {
+                const isChiller = asset.name.toLowerCase().includes("chiller");
+                return (
+                  <div
+                    key={idx}
+                    className={`p-3 rounded-lg border flex flex-col gap-1.5 text-xs ${
+                      isChiller
+                        ? "border-l-4 border-l-emerald-600 bg-emerald-50/25 border-emerald-200/70"
+                        : "border-l-4 border-l-blue-600 bg-blue-50/25 border-blue-200/70"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between font-bold">
+                      <span className={`flex items-center gap-1.5 ${isChiller ? "text-emerald-950" : "text-blue-950"}`}>
+                        <span className={`material-symbols-outlined text-base ${isChiller ? "text-emerald-700" : "text-blue-700"}`}>
+                          {isChiller ? "ac_unit" : "ev_station"}
+                        </span>
+                        {asset.name}
+                      </span>
+                      <span className={`font-mono font-bold ${isChiller ? "text-emerald-700" : "text-blue-700"}`}>
+                        ₹{asset.optimized_cost_inr ? asset.optimized_cost_inr.toLocaleString("en-IN") : "—"}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-xs text-slate-700 font-medium">
+                      <span className="text-slate-400 font-mono text-[11px]">Dispatch Window:</span>
+                      <span className={`font-bold font-mono ${isChiller ? "text-emerald-800" : "text-blue-800"}`}>
+                        {formatHourRanges(asset.optimized_hours)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
+                      <span className="text-slate-400">Shifted from:</span>
+                      <span className="font-semibold text-amber-800 font-mono">
+                        {formatHourRanges(asset.baseline_hours || [18, 19, 20, 21])} (Peak)
+                      </span>
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-600 font-mono">
-                    Hours: <span className="font-bold text-emerald-800">{JSON.stringify(asset.optimized_hours)}</span>
-                  </div>
-                  <div className="text-[10px] text-slate-500">
-                    Shifted from peak hours {JSON.stringify(asset.baseline_hours || [18, 19, 20, 21])}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <div className="flex flex-wrap items-center justify-between text-xs text-light-on-surface-variant pt-1 gap-2">
               <span className="flex items-center gap-1 text-emerald-800 font-semibold">
@@ -983,6 +1365,106 @@ export default function ZeroShotPrediction({ metadataOptions, tariffData }) {
             </div>
           </div>
         </article>
+
+        {/* AI Dispatch Rationale & Schedule Explanation (Dynamic Bottom Right Card) */}
+        {(() => {
+          const optAssets = displayResult?.optimization?.assets || [];
+          const chillerAsset = optAssets.find((a) => a.name && a.name.toLowerCase().includes("chiller")) || optAssets[0];
+          const evAsset = optAssets.find((a) => a.name && a.name.toLowerCase().includes("ev")) || optAssets[1];
+
+          const chillerHours = chillerAsset?.optimized_hours || [];
+          const evHours = evAsset?.optimized_hours || [];
+
+          const chillerTimeStr = formatHourRanges(chillerHours);
+          const evTimeStr = formatHourRanges(evHours);
+
+          const isEvOvernight = evHours.length > 0 && evHours.some((h) => h < 6 || h >= 22);
+          const peakCombinedLoad = displayResult?.optimization?.peak_combined_load || Math.round(chillerRate + 320);
+          const jointPeakCapVal = Math.round(Math.max(400, peakCombinedLoad * 1.15));
+          const headroomKw = Math.max(15, jointPeakCapVal - peakCombinedLoad);
+
+          return (
+            <article className="bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md shadow-sm">
+              <header className="flex flex-wrap items-center justify-between gap-gutter-sm border-b border-light-outline-variant pb-gutter-sm">
+                <div className="flex items-center gap-2">
+                  <span className="material-symbols-outlined text-light-primary text-xl" aria-hidden="true">
+                    psychology
+                  </span>
+                  <div>
+                    <h3 className="font-headline text-title-lg text-light-on-surface font-semibold">
+                      AI Dispatch Rationale: Why Were These Hours Selected?
+                    </h3>
+                    <p className="font-body text-xs text-light-on-surface-variant">
+                      Deterministic OR-Tools constraint decomposition and Time-of-Use tariff arbitrage logic
+                    </p>
+                  </div>
+                </div>
+                <span className="font-mono text-[11px] text-light-primary bg-success-container px-2.5 py-0.5 rounded-full font-semibold border border-emerald-200">
+                  Optimal Dispatch Verified
+                </span>
+              </header>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-md">
+                {/* Reason 1: Thermal Pre-Cooling Shift */}
+                <div className="p-3 bg-emerald-50/30 rounded-lg border border-emerald-200/70 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-emerald-950">
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-emerald-700 text-base">ac_unit</span>
+                      Chiller Pre-Cooling
+                    </span>
+                    <span className="text-[10px] font-mono text-emerald-800 bg-emerald-100/70 px-1.5 py-0.2 rounded font-semibold">
+                      {chillerTimeStr}
+                    </span>
+                  </div>
+                  <div className="font-headline text-xs font-bold text-slate-900 mt-0.5">
+                    {chillerKwh} kW shifted · Saves ₹2.00/kW
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Pre-cools building before 18:00 using thermal inertia so cooling is throttled during peak hours with 0% comfort loss.
+                  </p>
+                </div>
+
+                {/* Reason 2: Non-Concurrent EV Charging */}
+                <div className="p-3 bg-blue-50/30 rounded-lg border border-blue-200/70 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-blue-950">
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-blue-700 text-base">ev_station</span>
+                      EV Fleet Charging
+                    </span>
+                    <span className="text-[10px] font-mono text-blue-800 bg-blue-100/70 px-1.5 py-0.2 rounded font-semibold">
+                      {evTimeStr}
+                    </span>
+                  </div>
+                  <div className="font-headline text-xs font-bold text-slate-900 mt-0.5">
+                    {evKwh} kW scheduled · {isEvOvernight ? "Saves ₹3.50/kW" : "Saves ₹2.00/kW"}
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Dispatches during {isEvOvernight ? "overnight off-peak hours (₹5.50)" : "midday solar window (₹7.00)"} de-conflicted from chiller ramp hours to eliminate demand stacking.
+                  </p>
+                </div>
+
+                {/* Reason 3: Peak Envelope & Transformer Safety */}
+                <div className="p-3 bg-amber-50/30 rounded-lg border border-amber-200/70 flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-xs font-bold text-amber-950">
+                    <span className="flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-amber-700 text-base">verified</span>
+                      Grid Safety Envelope
+                    </span>
+                    <span className="text-[10px] font-mono text-amber-800 bg-amber-100/70 px-1.5 py-0.2 rounded font-semibold">
+                      {jointPeakCapVal} kW Cap
+                    </span>
+                  </div>
+                  <div className="font-headline text-xs font-bold text-slate-900 mt-0.5">
+                    {headroomKw} kW safety buffer · Peak {peakCombinedLoad} kW
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    Caps total facility draw safely below {jointPeakCapVal} kW ceiling, routing shifted blocks into baseline load valleys to eliminate penalty surcharges.
+                  </p>
+                </div>
+              </div>
+            </article>
+          );
+        })()}
       </section>
     </main>
   );

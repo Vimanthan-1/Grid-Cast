@@ -333,14 +333,6 @@ export default function BuildingDashboard({
             </span>
           </div>
         </div>
-        <div className="flex items-center gap-gutter-sm">
-          <span className="font-body text-body-sm text-light-on-surface-variant">
-            Optimizer:
-          </span>
-          <span className="font-mono text-mono-sm bg-light-surface-container px-gutter-sm py-gutter-xs rounded text-light-on-surface font-semibold border border-light-outline-variant">
-            OR-Tools MILP · Active
-          </span>
-        </div>
       </section>
 
       {/* Multi-Asset Energy Orchestration Controls */}
@@ -518,90 +510,142 @@ export default function BuildingDashboard({
       </section>
 
       {/* High-Level KPI Row */}
-      <section aria-label="Key Performance Indicators" className="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
-        {/* KPI 1: Estimated Annual Savings */}
-        <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
-          <header className="flex items-start justify-between gap-gutter-sm">
-            <div>
-              <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
-                Estimated Annual Savings
-              </h2>
-              <p className="font-body text-body-sm text-light-on-surface-variant">
-                Projected 12-month ToU arbitrage
-              </p>
-            </div>
-            <span className="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">
-              savings
-            </span>
-          </header>
-          <div className="flex flex-wrap items-baseline gap-gutter-sm">
-            <span className="font-display text-display-lg-mobile lg:text-display-lg text-light-primary tabular-nums font-bold">
-              {optimizeData?.total_savings_inr
-                ? `₹${Math.round(optimizeData.total_savings_inr * 365).toLocaleString("en-IN")}`
-                : (portfolioData?.annualized_savings_estimate_inr
-                    ? `₹${portfolioData.annualized_savings_estimate_inr.toLocaleString("en-IN")}`
-                    : current.annualSavings)}
-            </span>
-            <span className="inline-flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-label text-label-md font-semibold">
-              {optimizeData?.total_savings_pct ? `${optimizeData.total_savings_pct}% bill cut` : current.pctCut}
-            </span>
-          </div>
-          <p className="text-[11px] text-light-on-surface-variant/80 italic mt-1">
-            Annualized based on a representative summer test day. Actual annual savings vary by season and tariff.
-          </p>
-        </article>
+      <section aria-label="Key Performance Indicators" className="flex flex-col gap-2">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-gutter-lg items-stretch">
+          {/* KPI 1: Estimated Annual Savings */}
+          <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
+            <header className="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
+                    Estimated Annual Savings
+                  </h2>
+                  <span
+                    className="material-symbols-outlined text-sm text-light-on-surface-variant/70 hover:text-light-on-surface cursor-help transition-colors select-none"
+                    title="Annualized based on a representative summer test day. Actual annual savings vary by season and tariff schedule."
+                  >
+                    info
+                  </span>
+                </div>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  Projected 12-month ToU arbitrage
+                </p>
+              </div>
+              <div className="w-9 h-9 rounded-lg bg-teal-950/5 border border-teal-950/10 flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-light-primary text-xl" aria-hidden="true">
+                  savings
+                </span>
+              </div>
+            </header>
 
-        {/* KPI 2: Model Accuracy Rate */}
-        <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
-          <header className="flex items-start justify-between gap-gutter-sm">
-            <div>
-              <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
-                Model Accuracy Rate
-              </h2>
-              <p className="font-body text-body-sm text-light-on-surface-variant">
-                LightGBM 24h load forecast (Test WMAPE)
-              </p>
+            <div className="my-auto py-1">
+              <div className="flex items-baseline font-display text-display-lg-mobile lg:text-display-lg font-bold text-light-primary tracking-tight">
+                <span className="text-2xl lg:text-3xl font-medium text-light-primary/70 mr-0.5 select-none">₹</span>
+                <span className="tabular-nums">
+                  {(() => {
+                    const rawVal = optimizeData?.total_savings_inr
+                      ? Math.round(optimizeData.total_savings_inr * 365)
+                      : (portfolioData?.annualized_savings_estimate_inr
+                          ? portfolioData.annualized_savings_estimate_inr
+                          : (currentBuilding?.monthly_savings_inr ? Math.round(currentBuilding.monthly_savings_inr * 12) : 295650));
+                    return Number(rawVal).toLocaleString("en-IN");
+                  })()}
+                </span>
+              </div>
             </div>
-            <span className="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">
-              verified
-            </span>
-          </header>
-          <div className="flex flex-wrap items-baseline gap-gutter-sm">
-            <span className="font-display text-display-lg-mobile lg:text-display-lg text-light-on-surface tabular-nums font-bold">
-              {current.accuracy}
-            </span>
-            <span className="font-mono text-mono-sm text-light-on-surface-variant bg-light-surface-container-low px-gutter-sm py-gutter-xs rounded font-medium border border-light-outline-variant">
-              {current.accuracyNote}
-            </span>
-          </div>
-        </article>
 
-        {/* KPI 3: Predicted 24h Load */}
-        <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
-          <header className="flex items-start justify-between gap-gutter-sm">
-            <div>
-              <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
-                Predicted 24h Load
-              </h2>
-              <p className="font-body text-body-sm text-light-on-surface-variant">
-                Identical cooling output, lower tariff
-              </p>
+            <div className="flex items-center justify-between text-xs text-light-on-surface-variant pt-2.5 border-t border-light-outline-variant/60 font-mono">
+              <span className="flex items-center gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-600"></span>
+                <span>Arbitrage Schedule</span>
+              </span>
+              <span className="font-semibold text-emerald-800">Peak Cut Active</span>
             </div>
-            <span className="material-symbols-outlined text-light-primary text-headline-md" aria-hidden="true">
-              bolt
-            </span>
-          </header>
-          <div className="flex flex-wrap items-baseline gap-gutter-sm">
-            <span className="font-display text-display-lg-mobile lg:text-display-lg text-light-on-surface tabular-nums font-bold">
-              {(forecastData?.summary?.total_kwh ?? forecastData?.summary?.total)
-                ? `${Math.round(forecastData.summary.total_kwh ?? forecastData.summary.total).toLocaleString("en-IN")} kWh`
-                : current.kwh}
-            </span>
-            <span className="font-mono text-mono-sm text-light-primary bg-success-container px-gutter-sm py-gutter-xs rounded font-semibold">
-              0% comfort loss
-            </span>
-          </div>
-        </article>
+          </article>
+
+          {/* KPI 2: Model Accuracy Rate */}
+          <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
+            <header className="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
+                  Model Accuracy Rate
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  LightGBM 24h load forecast
+                </p>
+              </div>
+              <div className="w-9 h-9 rounded-lg bg-teal-950/5 border border-teal-950/10 flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-light-primary text-xl" aria-hidden="true">
+                  verified
+                </span>
+              </div>
+            </header>
+
+            <div className="my-auto py-1">
+              <div className="flex items-baseline font-display text-display-lg-mobile lg:text-display-lg font-bold text-light-on-surface tracking-tight">
+                <span className="tabular-nums">
+                  {String(current.accuracy || "96.4%").replace("%", "").trim()}
+                </span>
+                <span className="text-2xl lg:text-3xl font-medium text-light-on-surface-variant/70 ml-0.5 select-none">%</span>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1 pt-2.5 border-t border-light-outline-variant/60">
+              <div className="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
+                <div
+                  className="bg-emerald-700 h-1.5 rounded-full transition-all duration-300"
+                  style={{ width: `${Math.min(100, Math.max(0, parseFloat(String(current.accuracy || "96.4").replace("%", "")) || 96.4))}%` }}
+                ></div>
+              </div>
+              <div className="flex justify-between items-center text-[11px] font-mono text-light-on-surface-variant">
+                <span>Test Accuracy</span>
+                <span className="font-semibold text-emerald-800">{current.accuracyNote || "WMAPE 8.09%"}</span>
+              </div>
+            </div>
+          </article>
+
+          {/* KPI 3: Predicted 24h Load */}
+          <article className="h-full bg-light-surface-container-lowest border border-light-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md shadow-sm">
+            <header className="flex items-start justify-between gap-gutter-sm">
+              <div>
+                <h2 className="font-headline text-title-lg text-light-on-surface font-semibold">
+                  Predicted 24h Load
+                </h2>
+                <p className="font-body text-body-sm text-light-on-surface-variant">
+                  Identical cooling output, lower tariff
+                </p>
+              </div>
+              <div className="w-9 h-9 rounded-lg bg-teal-950/5 border border-teal-950/10 flex items-center justify-center shrink-0">
+                <span className="material-symbols-outlined text-light-primary text-xl" aria-hidden="true">
+                  bolt
+                </span>
+              </div>
+            </header>
+
+            <div className="my-auto py-1">
+              <div className="flex items-baseline font-display text-display-lg-mobile lg:text-display-lg font-bold text-light-on-surface tracking-tight">
+                <span className="tabular-nums">
+                  {(() => {
+                    const rawKwh = (forecastData?.summary?.total_kwh ?? forecastData?.summary?.total)
+                      || (currentBuilding?.sqm ? Math.round(currentBuilding.sqm * 0.45) : 9834);
+                    return Math.round(Number(rawKwh)).toLocaleString("en-IN");
+                  })()}
+                </span>
+                <span className="text-lg lg:text-xl font-normal text-light-on-surface-variant/70 ml-1.5 select-none">kWh</span>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between text-xs text-light-on-surface-variant pt-2.5 border-t border-light-outline-variant/60 font-mono">
+              <span>Daily Baseline Run</span>
+              <span className="font-semibold text-slate-700">24h Continuous</span>
+            </div>
+          </article>
+        </div>
+
+        {/* Subtle caption underneath the entire 3-card grid */}
+        <p className="text-[11px] text-light-on-surface-variant/80 italic px-1">
+          * Annualized based on a representative summer test day. Actual annual savings vary by season and tariff schedule.
+        </p>
       </section>
 
       {/* 24-Hour Forecast Chart + Tariff Visualizer */}

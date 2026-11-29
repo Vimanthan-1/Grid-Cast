@@ -132,64 +132,66 @@ function AppContent() {
   } = useApi(fetchMetadataOptions, []);
 
   return (
-    <div className="min-h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface font-body antialiased">
+    <div className="h-screen flex flex-col lg:flex-row bg-light-surface text-light-on-surface font-body antialiased overflow-hidden">
       {/* Persistent Left Navigation Rail */}
       <Sidebar activeTab={activeTab} setActiveTab={handleTabChange} />
 
       {/* Main Workspace */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Sticky Top Header */}
+      <div className="flex-1 min-w-0 flex flex-col h-screen overflow-hidden">
+        {/* Sticky/Fixed Top Header */}
         <Header
           activeTab={activeTab}
           setActiveTab={handleTabChange}
           healthStatus={healthStatus}
         />
 
-        {/* Dynamic Route Router */}
-        <Routes>
-          {/* Default Route: Portfolio Dashboard */}
-          <Route path="/" element={<Portfolio />} />
+        {/* Scrollable Page Content */}
+        <div className="flex-1 overflow-y-auto">
+          <Routes>
+            {/* Default Route: Portfolio Dashboard */}
+            <Route path="/" element={<Portfolio />} />
 
-          {/* Building View with dynamic building :id parameter */}
-          <Route
-            path="/building/:id"
-            element={
-              <BuildingDashboard
-                portfolioData={portfolioData}
-                portfolioError={portfolioError}
-                portfolioLoading={portfolioLoading}
-                forecastData={forecastData}
-                forecastError={forecastError}
-                forecastLoading={forecastLoading}
-                optimizeData={optimizeData}
-                optimizeError={optimizeError}
-                optimizeLoading={optimizeLoading}
-                optimizeBody={optimizeBody}
-                onReoptimize={handleRunOptimize}
-                tariffData={tariffData}
-                tariffError={tariffError}
-                tariffLoading={tariffLoading}
-              />
-            }
-          />
+            {/* Building View with dynamic building :id parameter */}
+            <Route
+              path="/building/:id"
+              element={
+                <BuildingDashboard
+                  portfolioData={portfolioData}
+                  portfolioError={portfolioError}
+                  portfolioLoading={portfolioLoading}
+                  forecastData={forecastData}
+                  forecastError={forecastError}
+                  forecastLoading={forecastLoading}
+                  optimizeData={optimizeData}
+                  optimizeError={optimizeError}
+                  optimizeLoading={optimizeLoading}
+                  optimizeBody={optimizeBody}
+                  onReoptimize={handleRunOptimize}
+                  tariffData={tariffData}
+                  tariffError={tariffError}
+                  tariffLoading={tariffLoading}
+                />
+              }
+            />
 
-          {/* Fallback building route without ID -> redirects to building 1 */}
-          <Route path="/building" element={<Navigate to="/building/1" replace />} />
+            {/* Fallback building route without ID -> redirects to building 1 */}
+            <Route path="/building" element={<Navigate to="/building/1" replace />} />
 
-          {/* Zero-Shot Simulator */}
-          <Route
-            path="/unseen"
-            element={
-              <ZeroShotPrediction
-                metadataOptions={metadataOptions}
-                tariffData={tariffData}
-              />
-            }
-          />
+            {/* Zero-Shot Simulator */}
+            <Route
+              path="/unseen"
+              element={
+                <ZeroShotPrediction
+                  metadataOptions={metadataOptions}
+                  tariffData={tariffData}
+                />
+              }
+            />
 
-          {/* Catch-all redirect to Portfolio */}
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+            {/* Catch-all redirect to Portfolio */}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </div>
       </div>
     </div>
   );
