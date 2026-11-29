@@ -1,6 +1,65 @@
 # GridCast
 
-**GridCast** is a predictive energy optimization platform for commercial buildings. It forecasts a building's next-day hourly electricity/energy load and identifies the most cost-effective hours to run shiftable loads (such as chiller cooling plants and thermal storage systems), saving building operators money on Time-of-Use (TOU) tariffs without reducing overall energy comfort.
+**GridCast** is a predictive energy optimization and multi-asset demand flexibility platform for commercial buildings. It forecasts a building's next-day hourly electricity/energy load and co-optimizes shiftable loads (such as chiller cooling plants and EV fleet charging stations) under Time-of-Use (ToU) tariffs and joint peak power caps using Google OR-Tools CBC Mixed-Integer Linear Programming (MILP).
+
+---
+
+## Architecture & Tech Stack
+
+- **Forecasting Engine:** LightGBM Gradient Boosted Regressors trained on BDG2 telemetry, featuring lag features, rolling windows, and temperature sensitivity.
+- **Optimization Engine:** Google OR-Tools CBC Mixed-Integer Linear Programming (MILP) solver executing joint co-optimization across multi-asset flexibility loads under non-linear Indian ToU tariff structures and facility transformer demand limits.
+- **Backend API:** FastAPI (Python 3.11+) with automated SQLite database migration and Open-Meteo live day-ahead weather ingestion.
+- **Frontend Dashboard:** React 19 Single Page App styled with Tailwind CSS, Recharts visual analytics, interactive hour duration selectors, and real-time scenario simulation.
+
+---
+
+## Deployment Quickstart
+
+### 1. Unified Single-Container Deployment (Docker / Cloud Run / Railway)
+
+The repository includes a production multi-stage `Dockerfile` that builds the React frontend with Node 20 and bundles it directly with the FastAPI backend:
+
+```bash
+# Build and run with Docker Compose
+docker compose up --build
+```
+
+The unified app will be live at `http://localhost:8000` serving both the React SPA and the FastAPI endpoints (`/api/*`, `/health`).
+
+### 2. 1-Click Render.com Deployment
+
+A `render.yaml` Blueprint is included in the root directory:
+1. Push your repository to GitHub.
+2. Log into [Render.com](https://render.com) and click **New > Blueprint**.
+3. Select your `Grid-Cast` repository. Render will automatically build the Docker container and deploy the web service with zero manual configuration.
+
+### 3. Split Deployment (Vercel Frontend + Render/Cloud Run Backend)
+
+- **Backend:** Deploy the root directory to Render or Railway with start command:
+  ```bash
+  uvicorn api.main:app --host 0.0.0.0 --port $PORT
+  ```
+- **Frontend:** Deploy the `frontend/` directory to Vercel or Netlify. Set the environment variable:
+  ```
+  VITE_API_URL=https://your-backend-service.onrender.com
+  ```
+
+---
+
+## Local Development Quickstart
+
+### Backend:
+```bash
+pip install -r requirements.txt
+uvicorn api.main:app --reload --port 8000
+```
+
+### Frontend:
+```bash
+cd frontend
+npm install
+npm run dev
+```
 
 ---
 

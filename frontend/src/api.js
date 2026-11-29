@@ -1,8 +1,16 @@
 // Triple-tier fallback client:
-// 1. Direct IPv4 (127.0.0.1:8000) - avoids Windows localhost IPv6 [::1] connection refused
-// 2. Localhost (localhost:8000) - standard fallback
-// 3. Relative path (proxied by Vite) - eliminates cross-origin restrictions entirely
-const CANDIDATE_BASES = ["http://127.0.0.1:8000", "http://localhost:8000", ""];
+// - If VITE_API_URL is provided (split deployment), use it directly.
+// - In dev mode: Direct IPv4 -> Localhost -> Relative path (proxied by Vite)
+// - In production: Relative path "" (unified deployment) with standalone fallback
+const rawEnvApiUrl = import.meta.env.VITE_API_URL;
+const envApiUrl = rawEnvApiUrl ? rawEnvApiUrl.replace(/\/+$/, "") : "";
+const isDev = import.meta.env.DEV;
+
+const CANDIDATE_BASES = envApiUrl
+  ? [envApiUrl]
+  : isDev
+  ? ["http://127.0.0.1:8000", "http://localhost:8000", ""]
+  : ["", "http://127.0.0.1:8000", "http://localhost:8000"];
 
 async function request(path, options = {}) {
   let lastError = null;

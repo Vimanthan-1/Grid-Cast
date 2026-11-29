@@ -14,6 +14,26 @@ import {
 } from "recharts";
 import { fetchBuildings, fetchBuildingById } from "../api";
 
+function formatHourRanges(hours) {
+  if (!hours || !hours.length) return "None";
+  const sorted = [...new Set(hours)].sort((a, b) => a - b);
+  const ranges = [];
+  let start = sorted[0];
+  let prev = sorted[0];
+
+  for (let i = 1; i < sorted.length; i++) {
+    if (sorted[i] === prev + 1) {
+      prev = sorted[i];
+    } else {
+      ranges.push(`${String(start).padStart(2, "0")}:00 – ${String(prev + 1).padStart(2, "0")}:00`);
+      start = sorted[i];
+      prev = sorted[i];
+    }
+  }
+  ranges.push(`${String(start).padStart(2, "0")}:00 – ${String(prev + 1).padStart(2, "0")}:00`);
+  return ranges.join(", ");
+}
+
 export default function BuildingDashboard({
   portfolioData,
   portfolioError,
@@ -37,6 +57,8 @@ export default function BuildingDashboard({
   const [currentBuilding, setCurrentBuilding] = useState(null);
 
   // Multi-Asset Configuration state
+  const [chillerDuration, setChillerDuration] = useState(4);
+  const [evDuration, setEvDuration] = useState(4);
   const [chillerKwh, setChillerKwh] = useState(200);
   const [chillerRate, setChillerRate] = useState(50);
   const [evKwh, setEvKwh] = useState(100);
@@ -47,7 +69,10 @@ export default function BuildingDashboard({
 
   const applyBuilding = React.useCallback((b) => {
     if (!b) return;
+    if (lastOptimizedBuildingId.current === b.id) return;
+    lastOptimizedBuildingId.current = b.id;
     setCurrentBuilding(b);
+
     // Proportionally size shiftable chiller and EV assets based on building area (sqm)
     const sqm = Number(b.sqm) || 10000;
     const factor = Math.max(0.5, sqm / 10000);
@@ -57,14 +82,15 @@ export default function BuildingDashboard({
     const newEvRate = Math.max(10, Math.round(newEvKwh / 4));
     const newPeakCap = Math.round(850 * factor);
 
+    setChillerDuration(4);
+    setEvDuration(4);
     setChillerKwh(newChillerKwh);
     setChillerRate(newChillerRate);
     setEvKwh(newEvKwh);
     setEvRate(newEvRate);
     setPeakCap(newPeakCap);
 
-    if (onReoptimize && lastOptimizedBuildingId.current !== b.id) {
-      lastOptimizedBuildingId.current = b.id;
+    if (onReoptimize) {
       onReoptimize({
         date: "2017-08-01",
         assets: [
@@ -116,8 +142,14 @@ export default function BuildingDashboard({
   }, [id, buildingList, navigate, applyBuilding]);
 
   const handleSetChillerDuration = (hrs) => {
+    setChillerDuration(hrs);
     const newRate = Math.max(10, Math.round(chillerKwh / hrs));
     setChillerRate(newRate);
+    const minCap = Math.max(950, Math.round((newRate + evRate + 450) * 1.1));
+    const effectiveCap = Math.max(Number(peakCap), minCap);
+    if (effectiveCap > peakCap) {
+      setPeakCap(effectiveCap);
+    }
     if (onReoptimize) {
       onReoptimize({
         date: "2017-08-01",
@@ -127,15 +159,21 @@ export default function BuildingDashboard({
         ],
         window_start_hour: 8,
         window_end_hour: 21,
-        peak_cap_kw: Number(peakCap),
-        peak_cap_kwh: Number(peakCap),
+        peak_cap_kw: effectiveCap,
+        peak_cap_kwh: effectiveCap,
       });
     }
   };
 
   const handleSetEvDuration = (hrs) => {
+    setEvDuration(hrs);
     const newRate = Math.max(5, Math.round(evKwh / hrs));
     setEvRate(newRate);
+    const minCap = Math.max(950, Math.round((chillerRate + newRate + 450) * 1.1));
+    const effectiveCap = Math.max(Number(peakCap), minCap);
+    if (effectiveCap > peakCap) {
+      setPeakCap(effectiveCap);
+    }
     if (onReoptimize) {
       onReoptimize({
         date: "2017-08-01",
@@ -145,8 +183,8 @@ export default function BuildingDashboard({
         ],
         window_start_hour: 8,
         window_end_hour: 21,
-        peak_cap_kw: Number(peakCap),
-        peak_cap_kwh: Number(peakCap),
+        peak_cap_kw: effectiveCap,
+        peak_cap_kwh: effectiveCap,
       });
     }
   };
@@ -157,6 +195,11 @@ export default function BuildingDashboard({
 
   const handleApplyAssets = (e) => {
     if (e) e.preventDefault();
+    const minCap = Math.max(950, Math.round((chillerRate + evRate + 450) * 1.1));
+    const effectiveCap = Math.max(Number(peakCap), minCap);
+    if (effectiveCap > peakCap) {
+      setPeakCap(effectiveCap);
+    }
     if (onReoptimize) {
       onReoptimize({
         date: "2017-08-01",
@@ -166,14 +209,14 @@ export default function BuildingDashboard({
         ],
         window_start_hour: 8,
         window_end_hour: 21,
-        peak_cap_kw: Number(peakCap),
-        peak_cap_kwh: Number(peakCap),
+        peak_cap_kw: effectiveCap,
+        peak_cap_kwh: effectiveCap,
       });
     }
   };
 
-  const chillerDur = Math.max(1, Math.min(12, Math.round(chillerKwh / chillerRate)));
-  const evDur = Math.max(1, Math.min(12, Math.round(evKwh / evRate)));
+  const chillerDur = chillerDuration || Math.max(1, Math.min(12, Math.round(chillerKwh / chillerRate)));
+  const evDur = evDuration || Math.max(1, Math.min(12, Math.round(evKwh / evRate)));
   const fallbackChillerOpt = Array.from({ length: chillerDur }, (_, i) => 10 + i);
   const fallbackEvOpt = Array.from({ length: evDur }, (_, i) => Math.min(21 - evDur, 10 + chillerDur) + i);
   const fallbackChillerBase = Array.from({ length: chillerDur }, (_, i) => Math.max(8, 22 - chillerDur) + i);
@@ -375,7 +418,7 @@ export default function BuildingDashboard({
                 Chiller Pre-cooling
               </span>
               <span className="font-mono text-[11px] text-emerald-800 bg-emerald-100 px-1.5 py-0.5 rounded font-semibold">
-                {Math.round(chillerKwh / chillerRate)}h Block ({chillerRate} kW)
+                {chillerDuration || Math.round(chillerKwh / chillerRate)}h Block ({chillerRate} kW)
               </span>
             </div>
             <div className="grid grid-cols-2 gap-gutter-sm">
@@ -384,7 +427,13 @@ export default function BuildingDashboard({
                 <input
                   type="number"
                   value={chillerKwh}
-                  onChange={(e) => setChillerKwh(Number(e.target.value))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setChillerKwh(val);
+                    if (chillerRate > 0) {
+                      setChillerDuration(Math.max(1, Math.min(12, Math.round(val / chillerRate))));
+                    }
+                  }}
                   min="1"
                   max="5000"
                   step="any"
@@ -396,7 +445,13 @@ export default function BuildingDashboard({
                 <input
                   type="number"
                   value={chillerRate}
-                  onChange={(e) => setChillerRate(Number(e.target.value))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setChillerRate(val);
+                    if (val > 0) {
+                      setChillerDuration(Math.max(1, Math.min(12, Math.round(chillerKwh / val))));
+                    }
+                  }}
                   min="1"
                   max="1000"
                   step="any"
@@ -411,8 +466,8 @@ export default function BuildingDashboard({
                   key={hrs}
                   type="button"
                   onClick={() => handleSetChillerDuration(hrs)}
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
-                    Math.round(chillerKwh / chillerRate) === hrs
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer ${
+                    chillerDuration === hrs
                       ? "bg-emerald-700 text-white shadow-xs"
                       : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                   }`}
@@ -431,7 +486,7 @@ export default function BuildingDashboard({
                 EV Fleet Charging
               </span>
               <span className="font-mono text-[11px] text-blue-800 bg-blue-100 px-1.5 py-0.5 rounded font-semibold">
-                {Math.round(evKwh / evRate)}h Block ({evRate} kW)
+                {evDuration || Math.round(evKwh / evRate)}h Block ({evRate} kW)
               </span>
             </div>
             <div className="grid grid-cols-2 gap-gutter-sm">
@@ -440,7 +495,13 @@ export default function BuildingDashboard({
                 <input
                   type="number"
                   value={evKwh}
-                  onChange={(e) => setEvKwh(Number(e.target.value))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setEvKwh(val);
+                    if (evRate > 0) {
+                      setEvDuration(Math.max(1, Math.min(12, Math.round(val / evRate))));
+                    }
+                  }}
                   min="1"
                   max="5000"
                   step="any"
@@ -452,7 +513,13 @@ export default function BuildingDashboard({
                 <input
                   type="number"
                   value={evRate}
-                  onChange={(e) => setEvRate(Number(e.target.value))}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setEvRate(val);
+                    if (val > 0) {
+                      setEvDuration(Math.max(1, Math.min(12, Math.round(evKwh / val))));
+                    }
+                  }}
                   min="1"
                   max="1000"
                   step="any"
@@ -467,8 +534,8 @@ export default function BuildingDashboard({
                   key={hrs}
                   type="button"
                   onClick={() => handleSetEvDuration(hrs)}
-                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors ${
-                    Math.round(evKwh / evRate) === hrs
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition-colors cursor-pointer ${
+                    evDuration === hrs
                       ? "bg-blue-700 text-white shadow-xs"
                       : "bg-slate-100 text-slate-700 hover:bg-slate-200"
                   }`}
@@ -723,11 +790,11 @@ export default function BuildingDashboard({
               <span className="w-2 h-2 rounded-full bg-emerald-700"></span>
               {(() => {
                 const cAsset = optimizeData?.assets?.find(a => a.name.includes("Chiller")) || optimizeData?.assets?.[0];
-                const dur = cAsset?.optimized_hours?.length || Math.round(chillerKwh / chillerRate) || 4;
+                const dur = cAsset?.optimized_hours?.length || chillerDuration || 4;
                 const optH = cAsset?.optimized_hours;
                 const hoursStr = optH && optH.length > 0
-                  ? `${String(optH[0]).padStart(2, "0")}:00–${String(optH[optH.length - 1] + 1).padStart(2, "0")}:00`
-                  : "Midday (10:00–14:00)";
+                  ? formatHourRanges(optH)
+                  : "10:00 – 14:00";
                 return `Thermal Pre-Cooling Shift: ${dur}h continuous run scheduled at ${hoursStr} @ ₹7.00/kWh`;
               })()}
             </span>
@@ -853,7 +920,7 @@ export default function BuildingDashboard({
                       {asset.name}
                     </span>
                     <span className="font-body text-xs text-light-on-surface-variant">
-                      Hours: <code className="bg-slate-100 text-slate-800 px-1 py-0.5 rounded text-[11px] font-mono">{JSON.stringify(asset.baseline_hours || [18, 19, 20, 21])}</code>
+                      Hours: <code className="bg-slate-100 text-slate-800 px-1.5 py-0.5 rounded text-[11px] font-mono font-medium">{formatHourRanges(asset.baseline_hours || [18, 19, 20, 21])}</code>
                     </span>
                   </div>
                   <span className="font-mono text-mono-md text-light-error tabular-nums font-semibold">
@@ -906,7 +973,7 @@ export default function BuildingDashboard({
                       {asset.name}
                     </span>
                     <span className="font-body text-xs text-emerald-800">
-                      Hours: <code className="bg-emerald-100 text-emerald-900 px-1 py-0.5 rounded text-[11px] font-mono font-bold">{JSON.stringify(asset.optimized_hours)}</code>
+                      Hours: <code className="bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded text-[11px] font-mono font-bold">{formatHourRanges(asset.optimized_hours)}</code>
                     </span>
                   </div>
                   <span className="font-mono text-mono-md text-light-primary tabular-nums font-bold">

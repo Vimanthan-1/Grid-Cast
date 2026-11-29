@@ -31,11 +31,11 @@ export default function Sidebar({ activeTab, setActiveTab }) {
           className="flex items-center gap-gutter-sm px-gutter-sm py-gutter-xs cursor-pointer"
           onClick={() => navigate("/")}
         >
-          <div className="w-9 h-9 rounded bg-light-primary flex items-center justify-center text-light-on-primary shrink-0 shadow-sm">
-            <span className="material-symbols-outlined text-title-lg" aria-hidden="true">
-              electric_bolt
-            </span>
-          </div>
+          <img
+            src="/favicon.png"
+            alt="GridCast Logo"
+            className="w-9 h-9 rounded-lg object-cover shadow-xs shrink-0"
+          />
           <div className="flex flex-col">
             <span className="font-headline text-title-lg text-light-on-surface font-semibold">
               GridCast

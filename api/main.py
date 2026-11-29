@@ -19,7 +19,8 @@ import numpy as np
 import pandas as pd
 from fastapi import FastAPI, HTTPException, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from api.database import (
     create_building,
@@ -653,10 +654,28 @@ def delete_building_endpoint(building_id: int) -> Dict[str, Any]:
         )
     return {"status": "deleted", "id": building_id}
 
-# Trigger reloader
 
+# ==============================================================================
+# Production Static SPA Hosting (Unified Frontend + Backend)
+# ==============================================================================
+frontend_dist_path = os.getenv(
+    "STATIC_DIR",
+    os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend", "dist"),
+)
 
+if os.path.exists(frontend_dist_path) and os.path.isfile(os.path.join(frontend_dist_path, "index.html")):
+    assets_path = os.path.join(frontend_dist_path, "assets")
+    if os.path.exists(assets_path):
+        app.mount("/assets", StaticFiles(directory=assets_path), name="frontend-assets")
 
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_spa_frontend(full_path: str):
+        # Exclude API, docs, and health endpoints so 404s on API aren't masked
+        if full_path.startswith("api/") or full_path in ("api", "health", "docs", "redoc", "openapi.json"):
+            raise HTTPException(status_code=404, detail="Endpoint not found")
 
-
+        target_file = os.path.join(frontend_dist_path, full_path)
+        if full_path and os.path.isfile(target_file):
+            return FileResponse(target_file)
+        return FileResponse(os.path.join(frontend_dist_path, "index.html"))
 

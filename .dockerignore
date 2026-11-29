@@ -1,0 +1,17 @@
+.git
+.github
+.vscode
+.idea
+__pycache__
+*.pyc
+*.pyo
+*.pyd
+.pytest_cache
+.coverage
+htmlcov
+notebooks/
+Datasets/
+data/meters/raw/
+data/ib_end/raw/
+frontend/node_modules/
+frontend/.vite/

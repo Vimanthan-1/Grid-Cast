@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   BrowserRouter,
   Routes,
@@ -100,11 +100,11 @@ function AppContent() {
   const [optimizeLoading, setOptimizeLoading] = useState(false);
   const [optimizeError, setOptimizeError] = useState(null);
 
-  const handleRunOptimize = async (customBody) => {
-    const payload = customBody || optimizeBody;
+  const handleRunOptimize = useCallback(async (customBody) => {
     setOptimizeLoading(true);
     setOptimizeError(null);
     try {
+      const payload = customBody || OPTIMIZE_DEFAULT_BODY;
       const res = await fetchOptimize(payload);
       setOptimizeData(res);
       setOptimizeBody(payload);
@@ -113,7 +113,7 @@ function AppContent() {
     } finally {
       setOptimizeLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     handleRunOptimize(OPTIMIZE_DEFAULT_BODY);
