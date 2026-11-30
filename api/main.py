@@ -173,7 +173,7 @@ def get_day_forecast(target_date: str) -> Dict[str, Any]:
     }
 
 
-@app.get("/health", response_model=HealthResponse, tags=["Diagnostics"])
+@app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse, tags=["Diagnostics"])
 def health_check() -> HealthResponse:
     """Return system readiness, cached model status, and tariff metadata."""
     if not hasattr(app.state, "model") or app.state.model is None:
