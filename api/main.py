@@ -12,6 +12,7 @@ Endpoints:
 
 import json
 import os
+import threading
 from typing import Any, Dict, List
 
 import joblib
@@ -70,51 +71,70 @@ app.add_middleware(
 )
 
 
+_artifacts_lock = threading.Lock()
+
+
 def load_application_artifacts(app_instance: FastAPI) -> None:
     """
     Load model, schema, tariff table, and feature store into app.state.
-    Cached once at startup to ensure low request latency.
+    Thread-safe and idempotent so concurrent requests or background warmup
+    never duplicate ML model memory.
     """
-    model_path = os.path.join("models", "lightgbm_forecaster.pkl")
-    schema_path = os.path.join("models", "feature_columns.json")
-    tariff_path = os.path.join("data", "tariff_india_toU.csv")
-    parquet_path = os.path.join("data", "processed", "features_Hog_office_Bryan.parquet")
+    if getattr(app_instance.state, "artifacts_loaded", False):
+        return
 
-    # Load frozen Day 2 LightGBM model
-    app_instance.state.model = joblib.load(model_path)
+    with _artifacts_lock:
+        if getattr(app_instance.state, "artifacts_loaded", False):
+            return
 
-    # Load 17-feature schema
-    with open(schema_path, "r") as f:
-        app_instance.state.feature_columns = json.load(f)
+        model_path = os.path.join("models", "lightgbm_forecaster.pkl")
+        schema_path = os.path.join("models", "feature_columns.json")
+        tariff_path = os.path.join("data", "tariff_india_toU.csv")
+        parquet_path = os.path.join("data", "processed", "features_Hog_office_Bryan.parquet")
 
-    # Load 24-hour ToU tariff
-    app_instance.state.tariff = pd.read_csv(tariff_path)
+        # Load frozen Day 2 LightGBM model
+        app_instance.state.model = joblib.load(model_path)
 
-    # Load feature store
-    df_features = pd.read_parquet(parquet_path)
-    df_features["timestamp"] = pd.to_datetime(df_features["timestamp"])
-    app_instance.state.features_df = df_features
+        # Load 17-feature schema
+        with open(schema_path, "r") as f:
+            app_instance.state.feature_columns = json.load(f)
 
-    # Load Global Building-Aware Zero-Shot Model & Schema if available
-    global_model_path = os.path.join("models", "global_lightgbm_model.pkl")
-    global_schema_path = os.path.join("models", "global_feature_columns.json")
-    metadata_ref_path = os.path.join("models", "metadata_reference.json")
+        # Load 24-hour ToU tariff
+        app_instance.state.tariff = pd.read_csv(tariff_path)
 
-    if os.path.exists(global_model_path):
-        app_instance.state.global_model = joblib.load(global_model_path)
-    if os.path.exists(global_schema_path):
-        with open(global_schema_path, "r") as f:
-            app_instance.state.global_schema = json.load(f)
-    if os.path.exists(metadata_ref_path):
-        with open(metadata_ref_path, "r") as f:
-            app_instance.state.metadata_ref = json.load(f)
+        # Load feature store
+        df_features = pd.read_parquet(parquet_path)
+        df_features["timestamp"] = pd.to_datetime(df_features["timestamp"])
+        app_instance.state.features_df = df_features
+
+        # Load Global Building-Aware Zero-Shot Model & Schema if available
+        global_model_path = os.path.join("models", "global_lightgbm_model.pkl")
+        global_schema_path = os.path.join("models", "global_feature_columns.json")
+        metadata_ref_path = os.path.join("models", "metadata_reference.json")
+
+        if os.path.exists(global_model_path):
+            app_instance.state.global_model = joblib.load(global_model_path)
+        if os.path.exists(global_schema_path):
+            with open(global_schema_path, "r") as f:
+                app_instance.state.global_schema = json.load(f)
+        if os.path.exists(metadata_ref_path):
+            with open(metadata_ref_path, "r") as f:
+                app_instance.state.metadata_ref = json.load(f)
+
+        app_instance.state.artifacts_loaded = True
 
 
 @app.on_event("startup")
 def startup_event() -> None:
-    """FastAPI startup lifecycle hook to pre-load artifacts and initialize database."""
-    load_application_artifacts(app)
+    """FastAPI startup lifecycle hook: initialize DB immediately and warm ML models in background."""
     init_db()
+    # Warm models in a background thread so Uvicorn binds $PORT immediately without
+    # triggering Render 502 proxy timeouts during cold starts.
+    threading.Thread(
+        target=load_application_artifacts,
+        args=(app,),
+        daemon=True,
+    ).start()
 
 
 def get_day_forecast(target_date: str) -> Dict[str, Any]:
@@ -171,6 +191,12 @@ def get_day_forecast(target_date: str) -> Dict[str, Any]:
             "total": total_kwh,
         },
     }
+
+
+@app.api_route("/ping", methods=["GET", "HEAD"], tags=["Diagnostics"])
+def ping() -> Dict[str, str]:
+    """Instant lightweight keep-alive probe for uptime monitors (zero ML blocking)."""
+    return {"status": "ok"}
 
 
 @app.api_route("/health", methods=["GET", "HEAD"], response_model=HealthResponse, tags=["Diagnostics"])
@@ -671,7 +697,7 @@ if os.path.exists(frontend_dist_path) and os.path.isfile(os.path.join(frontend_d
     @app.get("/{full_path:path}", include_in_schema=False)
     async def serve_spa_frontend(full_path: str):
         # Exclude API, docs, and health endpoints so 404s on API aren't masked
-        if full_path.startswith("api/") or full_path in ("api", "health", "docs", "redoc", "openapi.json"):
+        if full_path.startswith("api/") or full_path in ("api", "health", "ping", "docs", "redoc", "openapi.json"):
             raise HTTPException(status_code=404, detail="Endpoint not found")
 
         target_file = os.path.join(frontend_dist_path, full_path)
